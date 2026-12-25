@@ -461,7 +461,7 @@ public readonly struct PgpPublicKeyPacket
         BinaryPrimitives.WriteUInt16BigEndian(hashInput.AsSpan(1), (ushort)body.Length);
         body.CopyTo(hashInput.AsSpan(3));
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha1 = SHA1.Create();
         return sha1.ComputeHash(hashInput);
 #else
@@ -480,7 +480,7 @@ public readonly struct PgpPublicKeyPacket
         BinaryPrimitives.WriteUInt32BigEndian(hashInput.AsSpan(1), (uint)body.Length);
         body.CopyTo(hashInput.AsSpan(5));
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha256 = SHA256.Create();
         return sha256.ComputeHash(hashInput);
 #else

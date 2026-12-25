@@ -554,7 +554,7 @@ public sealed class PgpMessageDecryptor : IDisposable
             // bytes. A separate quick-check result is a decryption oracle.
 #pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP SEIPD v1 specification
             byte[] actualMdc;
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using (var sha1 = SHA1.Create())
             {
                 sha1.TransformBlock(decrypted, 0, mdcStart + 2, null, 0);

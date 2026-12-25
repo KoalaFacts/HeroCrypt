@@ -535,7 +535,7 @@ public readonly struct PgpSymmetricKeyEncryptedSessionKeyPacket : IEquatable<Pgp
 
     private byte[] DecryptSessionKeyV6(byte[] derived, SecurityPolicyOptions? policy)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         throw new PlatformNotSupportedException("AEAD decryption requires .NET Core 3.0 or later.");
 #else
         if (AeadAlgorithm != AeadAlgorithm.Gcm)
@@ -719,7 +719,7 @@ public readonly struct PgpSymmetricKeyEncryptedSessionKeyPacket : IEquatable<Pgp
         HashingAlgorithm hashAlgorithm = HashingAlgorithm.Sha256,
         SecurityPolicyOptions? securityPolicy = null)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         throw new PlatformNotSupportedException("AEAD encryption requires .NET Core 3.0 or later.");
 #else
         ValidateWrappingCipher(cipherAlgorithm);

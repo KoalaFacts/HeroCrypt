@@ -68,7 +68,7 @@ internal static class X3dhKdf
                 BinaryPrimitives.WriteUInt32BigEndian(output.AsSpan(offset, 4), bundle.OneTimePreKeyId.Value); offset += 4;
                 Append(output, ref offset, X3dhEncoding.EncodePublicKey(bundle.OneTimePreKeyPublicKey!));
             }
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using var hash = SHA256.Create(); return hash.ComputeHash(output);
 #else
             return SHA256.HashData(output);

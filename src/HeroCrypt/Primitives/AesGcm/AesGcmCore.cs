@@ -44,7 +44,7 @@ internal sealed class AesGcmCore
         this.policy = policy ?? SecurityPolicy.CurrentPolicy;
     }
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
     /// <summary>
     /// Encrypts plaintext using AES-GCM.
     /// </summary>

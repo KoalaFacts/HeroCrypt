@@ -410,7 +410,7 @@ public sealed class SecureRandomNumberGenerator : IDisposable
 
     private void ThrowIfDisposed()
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ObjectDisposedException.ThrowIf(disposed, nameof(SecureRandomNumberGenerator));
 #else
         if (disposed)

@@ -5,7 +5,7 @@ using HeroCrypt.Security;
 
 namespace HeroCrypt.Primitives.Common;
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 
 /// <summary>
 /// Balloon Hashing implementation
@@ -349,7 +349,7 @@ public static class BalloonHashing
 
     private static byte[] ComputeHashSha256(ReadOnlySpan<byte> input)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA256.Create();
         return sha.ComputeHash(input.ToArray());
 #else
@@ -359,7 +359,7 @@ public static class BalloonHashing
 
     private static byte[] ComputeHashSha512(ReadOnlySpan<byte> input)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA512.Create();
         return sha.ComputeHash(input.ToArray());
 #else
@@ -369,7 +369,7 @@ public static class BalloonHashing
 
     private static byte[] ComputeHashSha384(ReadOnlySpan<byte> input)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA384.Create();
         return sha.ComputeHash(input.ToArray());
 #else

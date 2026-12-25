@@ -224,7 +224,7 @@ public sealed class EncryptionBuilder : IDisposable
     /// </example>
     public EncryptionBuilder WithSecurityPolicy(Func<SecurityPolicyOptions, SecurityPolicyOptions> configure)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(configure);
 #else
         if (configure == null) throw new ArgumentNullException(nameof(configure));
@@ -795,7 +795,7 @@ public sealed class EncryptionBuilder : IDisposable
         };
     }
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
     private static EncryptionResult EncryptRsa(byte[] plaintext, byte[] publicKeyBytes, RSAEncryptionPadding padding)
     {
         _ = plaintext;
@@ -942,7 +942,7 @@ public sealed class EncryptionBuilder : IDisposable
 
     private void ThrowIfDisposed()
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (disposed)
         {
             throw new ObjectDisposedException(nameof(EncryptionBuilder));

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- Default multi-targeting for all projects -->
     <!-- Individual projects can override if they need specific frameworks (e.g., source generators using netstandard2.0) -->
-    <SupportedTargetFrameworks>netstandard2.0;net8.0;net9.0;net10.0;net11.0</SupportedTargetFrameworks>
+    <SupportedTargetFrameworks>netstandard2.0;netstandard2.1;net8.0;net9.0;net10.0;net11.0</SupportedTargetFrameworks>
 
     <!-- Corresponding SDK versions for CI/CD workflows -->
     <!-- Pin versions observed in the qualified CI baseline; update deliberately with locks. -->
@@ -68,6 +68,13 @@
   </PropertyGroup>
 
   <!-- Framework-specific optimizations -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <EnableAOTAnalyzer>true</EnableAOTAnalyzer>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <EnableAOTAnalyzer>true</EnableAOTAnalyzer>
     <IsAotCompatible>true</IsAotCompatible>
@@ -87,10 +94,11 @@
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+  <PropertyGroup Condition="'$(TargetFramework)' == 'netstandard2.0' Or '$(TargetFramework)' == 'netstandard2.1'">
     <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
-    <!-- Suppress IDE0005 (unnecessary using) for netstandard2.0 which doesn't support implicit usings -->
-    <NoWarn>$(NoWarn);IDE0005</NoWarn>
+    <!-- Suppress IDE0005 (unnecessary using) for netstandard which doesn't support implicit usings.
+         Suppress PolyfillTargetsForNuget because we intentionally target netstandard2.0/2.1 and net8.0-11.0 without net48. -->
+    <NoWarn>$(NoWarn);IDE0005;PolyfillTargetsForNuget</NoWarn>
   </PropertyGroup>
 
   <!-- Examples: disable trim/AOT analyzers and documentation requirements -->

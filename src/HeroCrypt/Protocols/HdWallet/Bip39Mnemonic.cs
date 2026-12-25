@@ -5,7 +5,7 @@ using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.HdWallet;
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 
 /// <summary>
 /// BIP39 Mnemonic Code implementation

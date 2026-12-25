@@ -15,7 +15,7 @@ internal static class PgpSeipdAead
         SymmetricCipherAlgorithm cipher, AeadAlgorithm aead, byte chunkSize, byte[] salt,
         SecurityPolicyOptions? policy)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         throw new PlatformNotSupportedException("AEAD encryption requires .NET Core 3.0 or later.");
 #else
         byte[] aad = CreateHeader(sessionKey, cipher, aead, chunkSize, salt);
@@ -57,7 +57,7 @@ internal static class PgpSeipdAead
     internal static byte[] Decrypt(PgpSymEncryptedIntegrityProtectedDataPacket packet,
         byte[] sessionKey, SecurityPolicyOptions? policy)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         throw new PlatformNotSupportedException("AEAD decryption requires .NET Core 3.0 or later.");
 #else
         byte[] aad = CreateHeader(sessionKey, packet.CipherAlgorithm, packet.AeadAlgorithm,
@@ -116,7 +116,7 @@ internal static class PgpSeipdAead
 #endif
     }
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
     private static byte[] CreateHeader(byte[] sessionKey, SymmetricCipherAlgorithm cipher,
         AeadAlgorithm aead, byte chunkSize, ReadOnlySpan<byte> salt)
     {

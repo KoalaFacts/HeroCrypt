@@ -62,7 +62,7 @@ public sealed class SignatureBuilder : IDisposable
 
     private void ThrowIfDisposed()
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (disposed)
         {
             throw new ObjectDisposedException(nameof(SignatureBuilder));
@@ -526,7 +526,7 @@ public sealed class SignatureBuilder : IDisposable
     }
 
     // RSA
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
     private static byte[] SignRsa(byte[] data, byte[] privateKey, HashAlgorithmName hashAlgorithm, RSASignaturePadding padding)
     {
         using var rsa = RSA.Create();
@@ -553,7 +553,7 @@ public sealed class SignatureBuilder : IDisposable
 #endif
 
     // ECDSA NIST
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
     private static byte[] SignEcdsa(byte[] data, byte[] privateKey, HashAlgorithmName hashAlgorithm, int curveSizeBits)
     {
         using var ecdsa = ECDsa.Create(EccCurveSelector.GetECCurve(curveSizeBits));
@@ -600,7 +600,7 @@ public sealed class SignatureBuilder : IDisposable
     private static byte[] SignSecp256k1(byte[] data, byte[] privateKey, SecurityPolicyOptions policy)
     {
         // Secp256k1 expects a message hash (32 bytes)
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha256 = SHA256.Create();
         var messageHash = sha256.ComputeHash(data);
 #else
@@ -614,7 +614,7 @@ public sealed class SignatureBuilder : IDisposable
     {
         try
         {
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using var sha256 = SHA256.Create();
             var messageHash = sha256.ComputeHash(data);
 #else

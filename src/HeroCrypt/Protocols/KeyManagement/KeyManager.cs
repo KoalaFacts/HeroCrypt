@@ -87,7 +87,7 @@ public static class KeyManager
     /// <returns>Key policy manager</returns>
     public static KeyPolicyManager CreateKeyPolicy(KeyPolicy policy)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(policy);
 #else
         if (policy == null)
@@ -201,7 +201,7 @@ public static class KeyManager
     public static byte[] CombineKeys(IEnumerable<byte[]> keys, ReadOnlySpan<byte> salt,
         ReadOnlySpan<byte> info, int outputLength = 32)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(keys);
 #else
         if (keys == null)

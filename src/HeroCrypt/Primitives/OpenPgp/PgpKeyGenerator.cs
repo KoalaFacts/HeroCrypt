@@ -97,7 +97,7 @@ public sealed class PgpKeyGenerator
     public PgpKeyGenerator WithUserId(string userId)
     {
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 #else
 #endif
 
@@ -179,7 +179,7 @@ public sealed class PgpKeyGenerator
     public PgpKeyGenerator WithPassphrase(byte[] passphraseBytes)
     {
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 #else
 #endif
 
@@ -1070,7 +1070,7 @@ public sealed class PgpKeyGenerator
             // SHA-1 is required by RFC 4880 for S2KUsage 254 - we cannot use a different hash
 #pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP specification
             byte[] sha1Hash;
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using (var sha1 = SHA1.Create())
             {
                 sha1Hash = sha1.ComputeHash(secretMaterial);
@@ -1152,7 +1152,7 @@ public sealed class PgpKeyGenerator
             // SHA-1 is required by RFC 4880 for S2KUsage 254 - we cannot use a different hash
 #pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP specification
             byte[] sha1Hash;
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using (var sha1 = SHA1.Create())
             {
                 sha1Hash = sha1.ComputeHash(secretMaterial);

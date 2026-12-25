@@ -810,7 +810,7 @@ public readonly struct PgpSecretKeyPacket
                         // Verify SHA-1 hash
 #pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP specification for S2KUsage 254
                         byte[] actualHash;
-#if NETSTANDARD2_0
+#if NETSTANDARD
                         using (var sha1 = SHA1.Create())
                         {
                             actualHash = sha1.ComputeHash(secretMaterial);

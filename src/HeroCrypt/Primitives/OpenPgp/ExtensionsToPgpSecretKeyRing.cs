@@ -81,7 +81,7 @@ public static class ExtensionsToPgpSecretKeyRing
     public static async Task WriteArmorAsync(this PgpSecretKeyRing keyRing, Stream stream, CancellationToken cancellationToken = default)
     {
         var armorBytes = keyRing.ToArmorBytes();
-#if NET8_0_OR_GREATER
+#if NET8_0_OR_GREATER || NETSTANDARD2_1_OR_GREATER
         await stream.WriteAsync(armorBytes.AsMemory(), cancellationToken).ConfigureAwait(false);
 #else
         await stream.WriteAsync(armorBytes, 0, armorBytes.Length, cancellationToken).ConfigureAwait(false);

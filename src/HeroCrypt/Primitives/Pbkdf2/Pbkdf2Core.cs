@@ -59,7 +59,7 @@ internal sealed class Pbkdf2Core
 
         ValidateParameters(password, salt, iterations, outputLength, hashAlgorithm, allowWeakParameters);
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         // Use .NET 8+ optimized implementation
         return Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, hashAlgorithm, outputLength);
 #else

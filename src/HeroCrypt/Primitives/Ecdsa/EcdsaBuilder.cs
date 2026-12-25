@@ -348,7 +348,7 @@ public sealed class EcdsaBuilder : IDisposable
 
     private byte[] ComputeHash(byte[] inputData)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (HashAlgorithm == HashAlgorithmName.SHA256)
         {
             using var sha = SHA256.Create();

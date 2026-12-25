@@ -277,7 +277,7 @@ internal sealed class ScryptCore
         var n = (int)(targetBytes / (128 * r * p));
 
         // Round down to nearest power of 2
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         n = (int)Math.Pow(2, Math.Floor(Math.Log2(n)));
 #else
         n = (int)Math.Pow(2, Math.Floor(Math.Log(n) / Math.Log(2)));

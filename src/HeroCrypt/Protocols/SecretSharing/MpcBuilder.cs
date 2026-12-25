@@ -1,6 +1,6 @@
 namespace HeroCrypt.Protocols.SecretSharing;
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 
 /// <summary>
 /// Reserved builder for multi-party computation operations.

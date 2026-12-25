@@ -6,7 +6,7 @@ using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.MessageExchange;
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 /// <summary>
 /// Fluent builder for hybrid encryption (RSA key exchange + AEAD symmetric encryption).
 /// </summary>

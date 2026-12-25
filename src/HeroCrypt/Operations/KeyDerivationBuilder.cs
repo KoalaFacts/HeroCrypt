@@ -69,7 +69,7 @@ public sealed class KeyDerivationBuilder : IDisposable
 
     private void ThrowIfDisposed()
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (disposed)
         {
             throw new ObjectDisposedException(nameof(KeyDerivationBuilder));
@@ -124,7 +124,7 @@ public sealed class KeyDerivationBuilder : IDisposable
     private const int DefaultScryptN = 16384;
     private const int DefaultScryptR = 8;
     private const int DefaultScryptP = 1;
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
     private const int DefaultBalloonSpaceCost = BalloonHashing.DEFAULT_SPACE_COST;
     private const int DefaultBalloonTimeCost = BalloonHashing.DEFAULT_TIME_COST;
 #endif
@@ -197,7 +197,7 @@ public sealed class KeyDerivationBuilder : IDisposable
     /// </summary>
     public KeyDerivationBuilder WithScrypt() => WithAlgorithm(KeyDerivationAlgorithm.Scrypt);
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
     /// <summary>
     /// Use Balloon Hashing with SHA-256 for key derivation.
     /// Memory-hard with provable security and cache-timing resistance.
@@ -611,7 +611,7 @@ public sealed class KeyDerivationBuilder : IDisposable
                     DefaultArgon2Parallelism, outputLength, Argon2Type.Argon2i),
                 KeyDerivationAlgorithm.Scrypt => new ScryptCore(securityPolicy).DeriveKey(
                     password, salt, DefaultScryptN, DefaultScryptR, DefaultScryptP, outputLength),
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
                 KeyDerivationAlgorithm.BalloonSha256 => BalloonHashing.Hash(
                     password, salt, securityPolicy, DefaultBalloonSpaceCost, DefaultBalloonTimeCost, outputLength, HashAlgorithmName.SHA256),
                 KeyDerivationAlgorithm.BalloonSha512 => BalloonHashing.Hash(

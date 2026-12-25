@@ -58,7 +58,7 @@ internal sealed class EcdsaCore
     public byte[] SignHash(ReadOnlySpan<byte> hash, ECParameters parameters)
     {
         using var ecdsa = ECDsa.Create(parameters);
-#if NETSTANDARD2_0
+#if NETSTANDARD
         return ecdsa.SignHash(hash.ToArray());
 #else
         return ecdsa.SignHash(hash.ToArray(), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
@@ -75,7 +75,7 @@ internal sealed class EcdsaCore
     public byte[] SignData(ReadOnlySpan<byte> data, ECParameters parameters, HashAlgorithmName hashAlgorithm)
     {
         using var ecdsa = ECDsa.Create(parameters);
-#if NETSTANDARD2_0
+#if NETSTANDARD
         return ecdsa.SignData(data.ToArray(), hashAlgorithm);
 #else
         return ecdsa.SignData(data.ToArray(), hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
@@ -94,7 +94,7 @@ internal sealed class EcdsaCore
         try
         {
             using var ecdsa = ECDsa.Create(parameters);
-#if NETSTANDARD2_0
+#if NETSTANDARD
             return ecdsa.VerifyHash(hash.ToArray(), signature.ToArray());
 #else
             return ecdsa.VerifyHash(hash.ToArray(), signature.ToArray(), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
@@ -119,7 +119,7 @@ internal sealed class EcdsaCore
         try
         {
             using var ecdsa = ECDsa.Create(parameters);
-#if NETSTANDARD2_0
+#if NETSTANDARD
             return ecdsa.VerifyData(data.ToArray(), signature.ToArray(), hashAlgorithm);
 #else
             return ecdsa.VerifyData(data.ToArray(), signature.ToArray(), hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);

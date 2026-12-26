@@ -333,30 +333,10 @@ public class PgpRfc9580HardeningTests
 
     private static byte[] CfbEncrypt(byte[] plaintext, byte[] key, byte[] iv)
     {
-        var ciphertext = new byte[plaintext.Length];
-        var fr = new byte[16];
-        var fre = new byte[16];
-        iv.CopyTo(fr, 0);
-
+        var padded = new byte[(plaintext.Length + 15) / 16 * 16];
+        plaintext.CopyTo(padded, 0);
         using var aes = Aes.Create();
         aes.Key = key;
-        aes.Mode = CipherMode.ECB;
-        aes.Padding = PaddingMode.None;
-        using var encryptor = aes.CreateEncryptor();
-
-        int pos = 0;
-        while (pos < plaintext.Length)
-        {
-            encryptor.TransformBlock(fr, 0, 16, fre, 0);
-            int count = Math.Min(16, plaintext.Length - pos);
-            for (int i = 0; i < count; i++)
-            {
-                ciphertext[pos + i] = (byte)(plaintext[pos + i] ^ fre[i]);
-            }
-            Array.Copy(ciphertext, pos, fr, 0, count);
-            pos += count;
-        }
-
-        return ciphertext;
+        return aes.EncryptCfb(padded, iv, PaddingMode.None, 128)[..plaintext.Length];
     }
 }

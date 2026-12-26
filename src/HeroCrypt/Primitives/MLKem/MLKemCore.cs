@@ -1,8 +1,9 @@
 #if NET10_0_OR_GREATER
 using System.Security.Cryptography;
+using HeroCrypt.Primitives.Hybrid;
 using HeroCrypt.Security;
 using SystemMLKem = System.Security.Cryptography.MLKem;
-#pragma warning disable SYSLIB5006 // ML-KEM APIs are experimental in .NET 10 preview
+#pragma warning disable SYSLIB5006 // ML-KEM APIs may be marked experimental in preview SDKs
 
 namespace HeroCrypt.Primitives.MLKem;
 
@@ -47,12 +48,13 @@ namespace HeroCrypt.Primitives.MLKem;
 /// the current platform has the required cryptographic support.
 /// </para>
 /// </remarks>
-
 public sealed class MLKemCore
 {
-#pragma warning disable IDE0052 // Remove unread private member - policy reserved for future security validation
+    private const string UnsupportedPlatformMessage =
+        "ML-KEM is not supported on this platform. " +
+        "Requires .NET 10+ with Windows CNG PQC support or OpenSSL 3.5+.";
+
     private readonly SecurityPolicyOptions policy;
-#pragma warning restore IDE0052
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MLKemCore"/> class.
@@ -62,85 +64,297 @@ public sealed class MLKemCore
     {
         this.policy = policy ?? SecurityPolicy.CurrentPolicy;
     }
+
     /// <summary>
-    /// ML-KEM security levels (FIPS 203)
+    /// ML-KEM security levels (FIPS 203).
     /// </summary>
     public enum SecurityLevel
     {
-        /// <summary>ML-KEM-512: ~128-bit post-quantum security, smallest keys/ciphertext</summary>
+        /// <summary>ML-KEM-512: ~128-bit post-quantum security, smallest keys/ciphertext.</summary>
         MLKem512,
 
-        /// <summary>ML-KEM-768: ~192-bit post-quantum security, balanced performance</summary>
+        /// <summary>ML-KEM-768: ~192-bit post-quantum security, balanced performance.</summary>
         MLKem768,
 
-        /// <summary>ML-KEM-1024: ~256-bit post-quantum security, maximum security</summary>
+        /// <summary>ML-KEM-1024: ~256-bit post-quantum security, maximum security.</summary>
         MLKem1024
     }
 
     /// <summary>
-    /// Represents an ML-KEM key pair with public and secret keys
+    /// Represents an ML-KEM key pair with public and secret keys.
     /// </summary>
-
     public sealed class MLKemKeyPair : IDisposable
     {
         private SystemMLKem? key;
         private bool disposed;
 
         /// <summary>
-        /// Gets the public key in PEM format
+        /// Gets the public key in SubjectPublicKeyInfo PEM format.
         /// </summary>
         public string PublicKeyPem { get; }
 
         /// <summary>
-        /// Gets the secret key in PEM format
+        /// Gets the secret key in PKCS#8 PEM format on demand.
         /// </summary>
         /// <remarks>
-        /// ⚠️ SECURITY WARNING: This property contains sensitive cryptographic key material.
-        /// The PEM string is stored in managed memory and cannot be securely cleared.
-        /// Best practices:
-        /// - Minimize the lifetime of this string in memory
-        /// - Do not log or persist this value in plain text
-        /// - Use secure storage (HSM, Key Vault) for production keys
-        /// - Consider this value compromised if a memory dump occurs
+        /// This property exports the private key lazily so managed strings containing private key
+        /// material are never materialized unless explicitly requested. Prefer
+        /// <see cref="ExportPkcs8PrivateKey"/> or <see cref="ExportDecapsulationKey()"/> when
+        /// zeroizable byte buffers are desired.
         /// </remarks>
-        public string SecretKeyPem { get; }
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public string SecretKeyPem => ExportSecretKeyPem();
 
         /// <summary>
-        /// Gets the security level of this key pair
+        /// Gets the security level of this key pair.
         /// </summary>
         public SecurityLevel Level { get; }
 
+        /// <summary>
+        /// Gets the ciphertext size in bytes for this key pair's parameter set.
+        /// </summary>
+        public int CiphertextSizeInBytes { get; }
+
+        /// <summary>
+        /// Gets the shared secret size in bytes for this key pair's parameter set.
+        /// </summary>
+        public int SharedSecretSizeInBytes { get; }
+
+        /// <summary>
+        /// Gets the raw encapsulation (public) key size in bytes for this key pair's parameter set.
+        /// </summary>
+        public int EncapsulationKeySizeInBytes { get; }
+
+        /// <summary>
+        /// Gets the raw decapsulation (private) key size in bytes for this key pair's parameter set.
+        /// </summary>
+        public int DecapsulationKeySizeInBytes { get; }
+
         internal MLKemKeyPair(SystemMLKem key, SecurityLevel level)
         {
-            this.key = key ?? throw new ArgumentNullException(nameof(key));
-            Level = level;
-            PublicKeyPem = key.ExportSubjectPublicKeyInfoPem();
-            SecretKeyPem = key.ExportPkcs8PrivateKeyPem();
+            ArgumentNullException.ThrowIfNull(key);
+
+            try
+            {
+                this.key = key;
+                Level = level;
+                CiphertextSizeInBytes = key.Algorithm.CiphertextSizeInBytes;
+                SharedSecretSizeInBytes = key.Algorithm.SharedSecretSizeInBytes;
+                EncapsulationKeySizeInBytes = key.Algorithm.EncapsulationKeySizeInBytes;
+                DecapsulationKeySizeInBytes = key.Algorithm.DecapsulationKeySizeInBytes;
+                PublicKeyPem = key.ExportSubjectPublicKeyInfoPem();
+            }
+            catch
+            {
+                this.key = null;
+                key.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
-        /// Decapsulates a ciphertext to recover the shared secret
+        /// Exports the secret key in PKCS#8 PEM format.
         /// </summary>
-        /// <param name="ciphertext">The ciphertext to decapsulate</param>
-        /// <returns>The shared secret (32 bytes)</returns>
-        /// <exception cref="ObjectDisposedException">If the key pair has been disposed</exception>
-        /// <exception cref="CryptographicException">If decapsulation fails</exception>
+        /// <returns>The PKCS#8 PEM-encoded private key.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public string ExportSecretKeyPem()
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.ExportPkcs8PrivateKeyPem();
+        }
+
+        /// <summary>
+        /// Exports the public key in DER-encoded SubjectPublicKeyInfo format.
+        /// </summary>
+        /// <returns>The SubjectPublicKeyInfo DER bytes.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public byte[] ExportSubjectPublicKeyInfo()
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.ExportSubjectPublicKeyInfo();
+        }
+
+        /// <summary>
+        /// Attempts to export the public key in DER-encoded SubjectPublicKeyInfo format into a span.
+        /// </summary>
+        /// <param name="destination">The buffer to receive the DER bytes.</param>
+        /// <param name="bytesWritten">The number of bytes written to <paramref name="destination"/>.</param>
+        /// <returns><see langword="true"/> if <paramref name="destination"/> was large enough; otherwise <see langword="false"/>.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public bool TryExportSubjectPublicKeyInfo(Span<byte> destination, out int bytesWritten)
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.TryExportSubjectPublicKeyInfo(destination, out bytesWritten);
+        }
+
+        /// <summary>
+        /// Exports the private key in DER-encoded PKCS#8 PrivateKeyInfo format.
+        /// </summary>
+        /// <returns>The PKCS#8 DER bytes. Clear this array after use.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public byte[] ExportPkcs8PrivateKey()
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.ExportPkcs8PrivateKey();
+        }
+
+        /// <summary>
+        /// Attempts to export the private key in DER-encoded PKCS#8 PrivateKeyInfo format into a span.
+        /// </summary>
+        /// <param name="destination">The buffer to receive the DER bytes.</param>
+        /// <param name="bytesWritten">The number of bytes written to <paramref name="destination"/>.</param>
+        /// <returns><see langword="true"/> if <paramref name="destination"/> was large enough; otherwise <see langword="false"/>.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public bool TryExportPkcs8PrivateKey(Span<byte> destination, out int bytesWritten)
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.TryExportPkcs8PrivateKey(destination, out bytesWritten);
+        }
+
+        /// <summary>
+        /// Exports the raw FIPS 203 encapsulation (public) key bytes.
+        /// </summary>
+        /// <returns>The raw encapsulation key bytes.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public byte[] ExportEncapsulationKey()
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.ExportEncapsulationKey();
+        }
+
+        /// <summary>
+        /// Exports the raw FIPS 203 encapsulation (public) key into the provided span.
+        /// </summary>
+        /// <param name="destination">The buffer to receive the encapsulation key.</param>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public void ExportEncapsulationKey(Span<byte> destination)
+        {
+            var activeKey = GetKeyOrThrow();
+            activeKey.ExportEncapsulationKey(destination);
+        }
+
+        /// <summary>
+        /// Exports the raw FIPS 203 decapsulation (private) key bytes.
+        /// </summary>
+        /// <returns>The raw decapsulation key bytes. Clear this array after use.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public byte[] ExportDecapsulationKey()
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.ExportDecapsulationKey();
+        }
+
+        /// <summary>
+        /// Exports the raw FIPS 203 decapsulation (private) key into the provided span.
+        /// </summary>
+        /// <param name="destination">The buffer to receive the decapsulation key.</param>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public void ExportDecapsulationKey(Span<byte> destination)
+        {
+            var activeKey = GetKeyOrThrow();
+            activeKey.ExportDecapsulationKey(destination);
+        }
+
+        /// <summary>
+        /// Exports the 64-byte FIPS 203 private seed (<c>d || z</c>) when supported by the key.
+        /// </summary>
+        /// <returns>The 64-byte private seed. Clear this array after use.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public byte[] ExportPrivateSeed()
+        {
+            var activeKey = GetKeyOrThrow();
+            return activeKey.ExportPrivateSeed();
+        }
+
+        /// <summary>
+        /// Exports the 64-byte FIPS 203 private seed (<c>d || z</c>) into the provided span.
+        /// </summary>
+        /// <param name="destination">The buffer to receive the 64-byte private seed.</param>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        public void ExportPrivateSeed(Span<byte> destination)
+        {
+            var activeKey = GetKeyOrThrow();
+            activeKey.ExportPrivateSeed(destination);
+        }
+
+        /// <summary>
+        /// Decapsulates a ciphertext to recover the shared secret.
+        /// </summary>
+        /// <param name="ciphertext">The ciphertext to decapsulate.</param>
+        /// <returns>The shared secret (32 bytes).</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        /// <exception cref="ArgumentNullException">Thrown if <paramref name="ciphertext"/> is null.</exception>
+        /// <exception cref="CryptographicException">Thrown if decapsulation fails.</exception>
         public byte[] Decapsulate(byte[] ciphertext)
         {
-            ObjectDisposedException.ThrowIf(disposed, this);
-
             ArgumentNullException.ThrowIfNull(ciphertext);
-
-            if (key == null)
-            {
-                throw new InvalidOperationException("Key is not available");
-            }
-
-            return key.Decapsulate(ciphertext);
+            return Decapsulate(ciphertext.AsSpan());
         }
 
         /// <summary>
-        /// Securely disposes of the key material
+        /// Decapsulates a ciphertext span to recover the shared secret.
+        /// </summary>
+        /// <param name="ciphertext">The ciphertext to decapsulate.</param>
+        /// <returns>The shared secret (32 bytes).</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        /// <exception cref="CryptographicException">Thrown if decapsulation fails.</exception>
+        public byte[] Decapsulate(ReadOnlySpan<byte> ciphertext)
+        {
+            var activeKey = GetKeyOrThrow();
+            var sharedSecret = new byte[activeKey.Algorithm.SharedSecretSizeInBytes];
+            try
+            {
+                activeKey.Decapsulate(ciphertext, sharedSecret);
+                return sharedSecret;
+            }
+            catch
+            {
+                SecureMemoryOperations.SecureClear(sharedSecret);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Decapsulates a ciphertext into the caller-provided shared secret buffer.
+        /// </summary>
+        /// <param name="ciphertext">The ciphertext to decapsulate.</param>
+        /// <param name="sharedSecret">The destination buffer for the shared secret.</param>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        /// <exception cref="ArgumentException">Thrown if buffer lengths do not match the algorithm sizes.</exception>
+        /// <exception cref="CryptographicException">Thrown if decapsulation fails.</exception>
+        public void Decapsulate(ReadOnlySpan<byte> ciphertext, Span<byte> sharedSecret)
+        {
+            var activeKey = GetKeyOrThrow();
+            activeKey.Decapsulate(ciphertext, sharedSecret);
+        }
+
+        /// <summary>
+        /// Attempts to decapsulate a ciphertext into the caller-provided shared secret buffer.
+        /// </summary>
+        /// <param name="ciphertext">The ciphertext to decapsulate.</param>
+        /// <param name="sharedSecret">The destination buffer for the shared secret.</param>
+        /// <param name="bytesWritten">The number of shared secret bytes written on success.</param>
+        /// <returns><see langword="true"/> if decapsulation succeeded; <see langword="false"/> if <paramref name="sharedSecret"/> is too small.</returns>
+        /// <exception cref="ObjectDisposedException">Thrown if the key pair has been disposed.</exception>
+        /// <exception cref="ArgumentException">Thrown if <paramref name="ciphertext"/> length is invalid.</exception>
+        /// <exception cref="CryptographicException">Thrown if decapsulation fails.</exception>
+        public bool TryDecapsulate(ReadOnlySpan<byte> ciphertext, Span<byte> sharedSecret, out int bytesWritten)
+        {
+            var activeKey = GetKeyOrThrow();
+            var required = activeKey.Algorithm.SharedSecretSizeInBytes;
+            if (sharedSecret.Length < required)
+            {
+                bytesWritten = 0;
+                return false;
+            }
+
+            activeKey.Decapsulate(ciphertext, sharedSecret[..required]);
+            bytesWritten = required;
+            return true;
+        }
+
+        /// <summary>
+        /// Securely disposes of the underlying native key material.
         /// </summary>
         public void Dispose()
         {
@@ -148,37 +362,34 @@ public sealed class MLKemCore
             {
                 key?.Dispose();
                 key = null;
-
-                // Note: PEM strings will be cleared by GC, but sensitive key material
-                // in the MLKem object is properly zeroed by its Dispose method
                 disposed = true;
             }
+        }
+
+        private SystemMLKem GetKeyOrThrow()
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return key ?? throw new InvalidOperationException("Key is not available.");
         }
     }
 
     /// <summary>
-    /// Result of an encapsulation operation containing both the ciphertext and shared secret
+    /// Result of an encapsulation operation containing both the ciphertext and shared secret.
     /// </summary>
-
     public sealed class EncapsulationResult : IDisposable
     {
+        private byte[] sharedSecret;
+        private bool disposed;
+
         /// <summary>
-        /// Gets the ciphertext to send to the recipient
+        /// Gets the ciphertext to send to the recipient.
         /// </summary>
         public byte[] Ciphertext { get; }
 
-        private byte[] sharedSecret;
-
         /// <summary>
-        /// Gets the shared secret (32 bytes)
+        /// Gets the shared secret (32 bytes).
         /// </summary>
-        /// <remarks>
-        /// ⚠️ SECURITY WARNING: This property contains sensitive cryptographic material.
-        /// - Use immediately and dispose this object as soon as possible
-        /// - Do not store or log this value
-        /// - The shared secret is securely cleared when Dispose() is called
-        /// </remarks>
-        /// <exception cref="ObjectDisposedException">Thrown if accessed after disposal</exception>
+        /// <exception cref="ObjectDisposedException">Thrown if accessed after disposal.</exception>
         public byte[] SharedSecret
         {
             get
@@ -189,8 +400,6 @@ public sealed class MLKemCore
             private set => sharedSecret = value;
         }
 
-        private bool disposed;
-
         internal EncapsulationResult(byte[] ciphertext, byte[] sharedSecret)
         {
             Ciphertext = ciphertext ?? throw new ArgumentNullException(nameof(ciphertext));
@@ -198,7 +407,7 @@ public sealed class MLKemCore
         }
 
         /// <summary>
-        /// Securely disposes of the shared secret
+        /// Securely disposes of the shared secret.
         /// </summary>
         public void Dispose()
         {
@@ -215,29 +424,25 @@ public sealed class MLKemCore
     }
 
     /// <summary>
-    /// Checks if ML-KEM is supported on the current platform
+    /// Checks if ML-KEM is supported on the current platform.
     /// </summary>
-    /// <returns>True if ML-KEM is available, false otherwise</returns>
+    /// <returns><see langword="true"/> if ML-KEM is available; otherwise <see langword="false"/>.</returns>
     public bool IsSupported()
     {
+        _ = policy;
         return SystemMLKem.IsSupported;
     }
 
     /// <summary>
-    /// Generates a new ML-KEM key pair for the specified security level
+    /// Generates a new ML-KEM key pair for the specified security level.
     /// </summary>
-    /// <param name="level">The desired security level</param>
-    /// <returns>A new ML-KEM key pair</returns>
-    /// <exception cref="PlatformNotSupportedException">If ML-KEM is not supported on this platform</exception>
-    /// <exception cref="CryptographicException">If key generation fails</exception>
+    /// <param name="level">The desired security level.</param>
+    /// <returns>A new ML-KEM key pair.</returns>
+    /// <exception cref="PlatformNotSupportedException">Thrown if ML-KEM is not supported on this platform.</exception>
+    /// <exception cref="CryptographicException">Thrown if key generation fails.</exception>
     public MLKemKeyPair GenerateKeyPair(SecurityLevel level = SecurityLevel.MLKem768)
     {
-        if (!IsSupported())
-        {
-            throw new PlatformNotSupportedException(
-                "ML-KEM is not supported on this platform. " +
-                "Requires .NET 10+ with Windows CNG PQC support or OpenSSL 3.5+");
-        }
+        EnsureSupportedAndAllowed();
 
         var algorithm = ToMLKemAlgorithm(level);
         var key = SystemMLKem.GenerateKey(algorithm);
@@ -245,33 +450,24 @@ public sealed class MLKemCore
     }
 
     /// <summary>
-    /// Encapsulates a shared secret using the recipient's public key
+    /// Encapsulates a shared secret using the recipient's SubjectPublicKeyInfo PEM key.
     /// </summary>
-    /// <param name="publicKeyPem">The recipient's public key in PEM format</param>
-    /// <returns>An encapsulation result containing the ciphertext and shared secret</returns>
-    /// <exception cref="ArgumentNullException">If publicKeyPem is null</exception>
-    /// <exception cref="ArgumentException">If publicKeyPem is not valid PEM format</exception>
-    /// <exception cref="PlatformNotSupportedException">If ML-KEM is not supported on this platform</exception>
-    /// <exception cref="CryptographicException">If encapsulation fails</exception>
+    /// <param name="publicKeyPem">The recipient's public key in PEM format (<c>PUBLIC KEY</c>).</param>
+    /// <returns>An encapsulation result containing the ciphertext and shared secret.</returns>
+    /// <exception cref="ArgumentNullException">Thrown if <paramref name="publicKeyPem"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown if <paramref name="publicKeyPem"/> is not a valid <c>PUBLIC KEY</c> PEM block.</exception>
+    /// <exception cref="PlatformNotSupportedException">Thrown if ML-KEM is not supported on this platform.</exception>
+    /// <exception cref="CryptographicException">Thrown if encapsulation fails.</exception>
     public EncapsulationResult Encapsulate(string publicKeyPem)
     {
-        ValidatePemFormat(publicKeyPem, nameof(publicKeyPem));
-
-        if (!IsSupported())
-        {
-            throw new PlatformNotSupportedException(
-                "ML-KEM is not supported on this platform. " +
-                "Requires .NET 10+ with Windows CNG PQC support or OpenSSL 3.5+");
-        }
-
-        using var key = SystemMLKem.ImportFromPem(publicKeyPem);
+        using var key = ImportPublicKey(publicKeyPem);
         return Encapsulate(key);
     }
 
     /// <summary>
-    /// Encapsulates using a public key that must match the specified security level.
+    /// Encapsulates a shared secret using a public key that must match the specified security level.
     /// </summary>
-    /// <param name="publicKeyPem">Recipient public key in PEM format.</param>
+    /// <param name="publicKeyPem">Recipient public key in PEM format (<c>PUBLIC KEY</c>).</param>
     /// <param name="level">Required ML-KEM parameter set.</param>
     /// <returns>The encapsulated shared secret and ciphertext.</returns>
     public EncapsulationResult Encapsulate(string publicKeyPem, SecurityLevel level)
@@ -280,57 +476,119 @@ public sealed class MLKemCore
         return Encapsulate(key);
     }
 
-    private static EncapsulationResult Encapsulate(SystemMLKem key)
+    /// <summary>
+    /// Encapsulates a shared secret using a raw FIPS 203 encapsulation key.
+    /// </summary>
+    /// <param name="level">The ML-KEM parameter set.</param>
+    /// <param name="encapsulationKey">The raw encapsulation key bytes.</param>
+    /// <returns>An encapsulation result containing the ciphertext and shared secret.</returns>
+    public EncapsulationResult Encapsulate(SecurityLevel level, ReadOnlySpan<byte> encapsulationKey)
     {
-        var sharedSecret = new byte[32];
-        try
-        {
-            // ML-KEM ciphertext size varies by algorithm - must be exact size
-            // ML-KEM-512: 768 bytes, ML-KEM-768: 1088 bytes, ML-KEM-1024: 1568 bytes
-            var ciphertextSize = key.Algorithm.Name switch
-            {
-                "ML-KEM-512" => 768,
-                "ML-KEM-768" => 1088,
-                "ML-KEM-1024" => 1568,
-                _ => throw new NotSupportedException($"Unsupported ML-KEM algorithm: {key.Algorithm.Name}")
-            };
-
-            var ciphertext = new byte[ciphertextSize];
-            key.Encapsulate(ciphertext, sharedSecret);
-            return new EncapsulationResult(ciphertext, sharedSecret);
-        }
-        catch
-        {
-            SecureMemoryOperations.SecureClear(sharedSecret);
-            throw;
-        }
+        using var key = ImportEncapsulationKey(level, encapsulationKey);
+        return Encapsulate(key);
     }
 
     /// <summary>
-    /// Imports a public key from PEM format
+    /// Encapsulates a shared secret using a raw FIPS 203 encapsulation key directly into caller buffers.
     /// </summary>
-    /// <param name="publicKeyPem">The public key in PEM format</param>
-    /// <param name="level">The security level (for validation)</param>
-    /// <returns>A disposable ML-KEM instance for encapsulation</returns>
-    /// <exception cref="ArgumentNullException">If publicKeyPem is null</exception>
-    /// <exception cref="ArgumentException">If publicKeyPem is not valid PEM format</exception>
-    /// <exception cref="PlatformNotSupportedException">If ML-KEM is not supported</exception>
-    public SystemMLKem ImportPublicKey(string publicKeyPem, SecurityLevel level = SecurityLevel.MLKem768)
+    /// <param name="level">The ML-KEM parameter set.</param>
+    /// <param name="encapsulationKey">The raw encapsulation key bytes.</param>
+    /// <param name="ciphertext">Destination buffer for the ciphertext.</param>
+    /// <param name="sharedSecret">Destination buffer for the shared secret.</param>
+    public void Encapsulate(
+        SecurityLevel level,
+        ReadOnlySpan<byte> encapsulationKey,
+        Span<byte> ciphertext,
+        Span<byte> sharedSecret)
     {
-        _ = ToMLKemAlgorithm(level);
-        ValidatePemFormat(publicKeyPem, nameof(publicKeyPem));
+        using var key = ImportEncapsulationKey(level, encapsulationKey);
+        key.Encapsulate(ciphertext, sharedSecret);
+    }
 
-        if (!IsSupported())
+    /// <summary>
+    /// Attempts to encapsulate a shared secret using a PEM public key directly into caller buffers.
+    /// </summary>
+    /// <param name="publicKeyPem">Recipient public key in PEM format (<c>PUBLIC KEY</c>).</param>
+    /// <param name="ciphertext">Destination buffer for the ciphertext.</param>
+    /// <param name="sharedSecret">Destination buffer for the shared secret.</param>
+    /// <param name="ciphertextBytesWritten">Number of ciphertext bytes written on success.</param>
+    /// <param name="sharedSecretBytesWritten">Number of shared secret bytes written on success.</param>
+    /// <param name="expectedLevel">Optional required ML-KEM parameter set.</param>
+    /// <returns><see langword="true"/> if destination buffers were large enough; otherwise <see langword="false"/>.</returns>
+    public bool TryEncapsulate(
+        string publicKeyPem,
+        Span<byte> ciphertext,
+        Span<byte> sharedSecret,
+        out int ciphertextBytesWritten,
+        out int sharedSecretBytesWritten,
+        SecurityLevel? expectedLevel = null)
+    {
+        using var key = expectedLevel.HasValue
+            ? ImportPublicKey(publicKeyPem, expectedLevel.Value)
+            : ImportPublicKey(publicKeyPem);
+
+        var requiredCt = key.Algorithm.CiphertextSizeInBytes;
+        var requiredSs = key.Algorithm.SharedSecretSizeInBytes;
+        if (ciphertext.Length < requiredCt || sharedSecret.Length < requiredSs)
         {
-            throw new PlatformNotSupportedException(
-                "ML-KEM is not supported on this platform. " +
-                "Requires .NET 10+ with Windows CNG PQC support or OpenSSL 3.5+");
+            ciphertextBytesWritten = 0;
+            sharedSecretBytesWritten = 0;
+            return false;
         }
 
-        var key = SystemMLKem.ImportFromPem(publicKeyPem);
+        key.Encapsulate(ciphertext[..requiredCt], sharedSecret[..requiredSs]);
+        ciphertextBytesWritten = requiredCt;
+        sharedSecretBytesWritten = requiredSs;
+        return true;
+    }
+
+    /// <summary>
+    /// Imports a public key from a strict <c>PUBLIC KEY</c> PEM block without constraining the level.
+    /// </summary>
+    /// <param name="publicKeyPem">The SubjectPublicKeyInfo public key in PEM format.</param>
+    /// <returns>A disposable ML-KEM instance for encapsulation.</returns>
+    public SystemMLKem ImportPublicKey(string publicKeyPem)
+    {
+        var der = PqcPemHelper.DecodePem(publicKeyPem, PqcPemHelper.PublicKeyLabel, nameof(publicKeyPem));
+        return ImportPublicKeyFromDer(der);
+    }
+
+    /// <summary>
+    /// Imports a public key from a strict <c>PUBLIC KEY</c> PEM block and enforces the specified security level.
+    /// </summary>
+    /// <param name="publicKeyPem">The SubjectPublicKeyInfo public key in PEM format.</param>
+    /// <param name="level">The required ML-KEM security level.</param>
+    /// <returns>A disposable ML-KEM instance for encapsulation.</returns>
+    public SystemMLKem ImportPublicKey(string publicKeyPem, SecurityLevel level)
+    {
+        _ = ToMLKemAlgorithm(level);
+        var der = PqcPemHelper.DecodePem(publicKeyPem, PqcPemHelper.PublicKeyLabel, nameof(publicKeyPem));
+        return ImportPublicKeyFromDer(der, level);
+    }
+
+    /// <summary>
+    /// Imports a public key from DER-encoded SubjectPublicKeyInfo bytes.
+    /// </summary>
+    /// <param name="subjectPublicKeyInfo">The SubjectPublicKeyInfo DER bytes.</param>
+    /// <param name="expectedLevel">Optional required ML-KEM parameter set.</param>
+    /// <returns>A disposable ML-KEM instance for encapsulation.</returns>
+    public SystemMLKem ImportPublicKeyFromDer(ReadOnlySpan<byte> subjectPublicKeyInfo, SecurityLevel? expectedLevel = null)
+    {
+        if (expectedLevel.HasValue)
+        {
+            _ = ToMLKemAlgorithm(expectedLevel.Value);
+        }
+
+        EnsureSupportedAndAllowed();
+
+        var key = SystemMLKem.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo);
         try
         {
-            ValidateLevel(key, level);
+            if (expectedLevel.HasValue)
+            {
+                ValidateLevel(key, expectedLevel.Value);
+            }
+
             return key;
         }
         catch
@@ -340,17 +598,119 @@ public sealed class MLKemCore
         }
     }
 
-    internal static void ValidateLevel(SystemMLKem key, SecurityLevel level)
+    /// <summary>
+    /// Imports a raw FIPS 203 encapsulation (public) key.
+    /// </summary>
+    /// <param name="level">The ML-KEM security level.</param>
+    /// <param name="encapsulationKey">The raw encapsulation key bytes.</param>
+    /// <returns>A disposable ML-KEM instance for encapsulation.</returns>
+    public SystemMLKem ImportEncapsulationKey(SecurityLevel level, ReadOnlySpan<byte> encapsulationKey)
     {
-        if (key.Algorithm != ToMLKemAlgorithm(level))
-            throw new CryptographicException("ML-KEM key parameter set does not match the selected security level.");
+        var algorithm = ToMLKemAlgorithm(level);
+        EnsureSupportedAndAllowed();
+        return SystemMLKem.ImportEncapsulationKey(algorithm, encapsulationKey);
     }
 
     /// <summary>
-    /// Gets recommended security level based on required security bits
+    /// Imports a private key from a strict <c>PRIVATE KEY</c> PKCS#8 PEM block.
     /// </summary>
-    /// <param name="securityBits">Desired post-quantum security level in bits</param>
-    /// <returns>Recommended ML-KEM security level</returns>
+    /// <param name="privateKeyPem">The PKCS#8 private key in PEM format.</param>
+    /// <param name="expectedLevel">Optional required ML-KEM parameter set.</param>
+    /// <returns>A disposable <see cref="MLKemKeyPair"/>.</returns>
+    public MLKemKeyPair ImportPrivateKey(string privateKeyPem, SecurityLevel? expectedLevel = null)
+    {
+        if (expectedLevel.HasValue)
+        {
+            _ = ToMLKemAlgorithm(expectedLevel.Value);
+        }
+
+        var der = PqcPemHelper.DecodePem(privateKeyPem, PqcPemHelper.PrivateKeyLabel, nameof(privateKeyPem));
+        try
+        {
+            return ImportPrivateKeyFromDer(der, expectedLevel);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(der);
+        }
+    }
+
+    /// <summary>
+    /// Imports a private key from DER-encoded PKCS#8 PrivateKeyInfo bytes.
+    /// </summary>
+    /// <param name="pkcs8PrivateKey">The PKCS#8 DER bytes.</param>
+    /// <param name="expectedLevel">Optional required ML-KEM parameter set.</param>
+    /// <returns>A disposable <see cref="MLKemKeyPair"/>.</returns>
+    public MLKemKeyPair ImportPrivateKeyFromDer(ReadOnlySpan<byte> pkcs8PrivateKey, SecurityLevel? expectedLevel = null)
+    {
+        if (expectedLevel.HasValue)
+        {
+            _ = ToMLKemAlgorithm(expectedLevel.Value);
+        }
+
+        EnsureSupportedAndAllowed();
+
+        var key = SystemMLKem.ImportPkcs8PrivateKey(pkcs8PrivateKey);
+        try
+        {
+            var actualLevel = ToSecurityLevel(key.Algorithm);
+            if (expectedLevel.HasValue)
+            {
+                ValidateLevel(key, expectedLevel.Value);
+            }
+
+            return new MLKemKeyPair(key, actualLevel);
+        }
+        catch
+        {
+            key.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Imports a raw FIPS 203 decapsulation (private) key.
+    /// </summary>
+    /// <param name="level">The ML-KEM security level.</param>
+    /// <param name="decapsulationKey">The raw decapsulation key bytes.</param>
+    /// <returns>A disposable <see cref="MLKemKeyPair"/>.</returns>
+    public MLKemKeyPair ImportDecapsulationKey(SecurityLevel level, ReadOnlySpan<byte> decapsulationKey)
+    {
+        var algorithm = ToMLKemAlgorithm(level);
+        EnsureSupportedAndAllowed();
+
+        var key = SystemMLKem.ImportDecapsulationKey(algorithm, decapsulationKey);
+        return new MLKemKeyPair(key, level);
+    }
+
+    /// <summary>
+    /// Imports a 64-byte FIPS 203 private seed (<c>d || z</c>).
+    /// </summary>
+    /// <param name="level">The ML-KEM security level.</param>
+    /// <param name="seed">The 64-byte private seed.</param>
+    /// <returns>A disposable <see cref="MLKemKeyPair"/>.</returns>
+    public MLKemKeyPair ImportPrivateSeed(SecurityLevel level, ReadOnlySpan<byte> seed)
+    {
+        var algorithm = ToMLKemAlgorithm(level);
+        EnsureSupportedAndAllowed();
+
+        var key = SystemMLKem.ImportPrivateSeed(algorithm, seed);
+        return new MLKemKeyPair(key, level);
+    }
+
+    internal static void ValidateLevel(SystemMLKem key, SecurityLevel level)
+    {
+        if (key.Algorithm != ToMLKemAlgorithm(level))
+        {
+            throw new CryptographicException("ML-KEM key parameter set does not match the selected security level.");
+        }
+    }
+
+    /// <summary>
+    /// Gets recommended security level based on required security bits.
+    /// </summary>
+    /// <param name="securityBits">Desired post-quantum security level in bits.</param>
+    /// <returns>Recommended ML-KEM security level.</returns>
     public static SecurityLevel GetRecommendedLevel(int securityBits)
     {
         return securityBits switch
@@ -362,10 +722,10 @@ public sealed class MLKemCore
     }
 
     /// <summary>
-    /// Gets information about a specific security level
+    /// Gets information about a specific security level.
     /// </summary>
-    /// <param name="level">The security level</param>
-    /// <returns>Tuple of (security bits, description)</returns>
+    /// <param name="level">The security level.</param>
+    /// <returns>Tuple of (security bits, description).</returns>
     public static (int SecurityBits, string Description) GetLevelInfo(SecurityLevel level)
     {
         return level switch
@@ -377,7 +737,7 @@ public sealed class MLKemCore
         };
     }
 
-    private static MLKemAlgorithm ToMLKemAlgorithm(SecurityLevel level)
+    internal static MLKemAlgorithm ToMLKemAlgorithm(SecurityLevel level)
     {
         return level switch
         {
@@ -388,27 +748,49 @@ public sealed class MLKemCore
         };
     }
 
-    /// <summary>
-    /// Validates that a string is in valid PEM format
-    /// </summary>
-    /// <param name="pem">The PEM string to validate</param>
-    /// <param name="paramName">The parameter name for exception messages</param>
-    /// <exception cref="ArgumentNullException">If pem is null</exception>
-    /// <exception cref="ArgumentException">If pem is not valid PEM format</exception>
-    private void ValidatePemFormat(string pem, string paramName)
+    internal static SecurityLevel ToSecurityLevel(MLKemAlgorithm algorithm)
     {
-        ArgumentNullException.ThrowIfNull(pem);
-
-        if (string.IsNullOrWhiteSpace(pem))
+        if (algorithm == MLKemAlgorithm.MLKem512)
         {
-            throw new ArgumentException("PEM string cannot be empty or whitespace", paramName);
+            return SecurityLevel.MLKem512;
         }
 
-        if (!pem.Contains("-----BEGIN") || !pem.Contains("-----END"))
+        if (algorithm == MLKemAlgorithm.MLKem768)
         {
-            throw new ArgumentException(
-                "Invalid PEM format. Expected PEM-encoded key with BEGIN/END markers",
-                paramName);
+            return SecurityLevel.MLKem768;
+        }
+
+        if (algorithm == MLKemAlgorithm.MLKem1024)
+        {
+            return SecurityLevel.MLKem1024;
+        }
+
+        throw new NotSupportedException($"Unsupported ML-KEM algorithm: {algorithm.Name}");
+    }
+
+    private void EnsureSupportedAndAllowed()
+    {
+        policy.ValidateKeyAgreement("ML-KEM");
+
+        if (!SystemMLKem.IsSupported)
+        {
+            throw new PlatformNotSupportedException(UnsupportedPlatformMessage);
+        }
+    }
+
+    private static EncapsulationResult Encapsulate(SystemMLKem key)
+    {
+        var sharedSecret = new byte[key.Algorithm.SharedSecretSizeInBytes];
+        try
+        {
+            var ciphertext = new byte[key.Algorithm.CiphertextSizeInBytes];
+            key.Encapsulate(ciphertext, sharedSecret);
+            return new EncapsulationResult(ciphertext, sharedSecret);
+        }
+        catch
+        {
+            SecureMemoryOperations.SecureClear(sharedSecret);
+            throw;
         }
     }
 }

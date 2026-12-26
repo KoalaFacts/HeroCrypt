@@ -32,6 +32,14 @@ public class HybridEncryptionBuilder
     private int keySize = 2048;
     private EncryptionAlgorithm algorithm = EncryptionAlgorithm.AesGcm;
 
+#if NET10_0_OR_GREATER
+    /// <summary>
+    /// Creates a hybrid classical + post-quantum encryption builder using X-Wing (X25519 + ML-KEM-768) + AEAD.
+    /// </summary>
+    /// <returns>A new <see cref="HybridPqcEncryptionBuilder"/> instance.</returns>
+    public static HybridPqcEncryptionBuilder CreatePostQuantum() => new();
+#endif
+
     /// <summary>
     /// Sets the RSA key size to use for new key pairs (defaults to 2048).
     /// </summary>

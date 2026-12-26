@@ -34,9 +34,9 @@ public readonly struct AesOcbEncryptionResult
 /// </remarks>
 internal sealed class AesOcbCore
 {
-    private readonly SecurityPolicyOptions? policy;
+    private SecurityPolicyOptions? Policy { get; }
 
-    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(policy);
+    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(Policy);
 
     private const int BLOCK_SIZE = AesConstants.BlockSize;
     private const int MIN_NONCE_SIZE = 1;
@@ -51,7 +51,7 @@ internal sealed class AesOcbCore
     /// <param name="policy">Optional policy; resolves the current policy at operation time when omitted.</param>
     public AesOcbCore(SecurityPolicyOptions? policy = null)
     {
-        this.policy = policy;
+        Policy = policy;
     }
 
     /// <summary>

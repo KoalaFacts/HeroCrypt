@@ -32,10 +32,11 @@ public readonly struct ChaCha20Poly1305EncryptionResult
 /// </summary>
 internal sealed class ChaCha20Poly1305Core
 {
-    private readonly SecurityPolicyOptions? policy;
     private readonly ChaCha20Core chaCha20Core;
 
-    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(policy);
+    private SecurityPolicyOptions? Policy { get; }
+
+    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(Policy);
 
     private const int KEY_SIZE = 32;
     private const int NONCE_SIZE = 12;
@@ -47,7 +48,7 @@ internal sealed class ChaCha20Poly1305Core
     /// <param name="policy">Optional policy; resolves the current policy at operation time when omitted.</param>
     public ChaCha20Poly1305Core(SecurityPolicyOptions? policy = null)
     {
-        this.policy = policy;
+        Policy = policy;
         chaCha20Core = new ChaCha20Core(policy);
     }
 

@@ -73,12 +73,13 @@ internal sealed class AesGcmCore
         throw new PlatformNotSupportedException("AES-GCM is not supported on .NET Standard 2.0. Use ChaCha20-Poly1305 or XChaCha20-Poly1305 as an alternative.");
     }
 #else
-    private readonly SecurityPolicyOptions? policy;
     private const int NONCE_SIZE = 12;
     private const int TAG_SIZE = 16;
     private static readonly int[] SupportedKeySizes = AesConstants.StandardKeySizes;
 
-    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(policy);
+    private SecurityPolicyOptions? Policy { get; }
+
+    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(Policy);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="AesGcmCore"/> class.
@@ -86,7 +87,7 @@ internal sealed class AesGcmCore
     /// <param name="policy">The security policy to use. If null, resolves <see cref="SecurityPolicy.CurrentPolicy"/> at operation time.</param>
     public AesGcmCore(SecurityPolicyOptions? policy = null)
     {
-        this.policy = policy;
+        Policy = policy;
     }
     /// <summary>
     /// Encrypts plaintext using AES-GCM.

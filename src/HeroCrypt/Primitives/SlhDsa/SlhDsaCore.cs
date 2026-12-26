@@ -507,6 +507,7 @@ public sealed class SlhDsaCore
         }
 
         EnsureSupportedAndAllowed();
+        PqcPemHelper.ValidateExactDerSequence(subjectPublicKeyInfo);
 
         var key = SystemSlhDsa.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo);
         try
@@ -576,6 +577,7 @@ public sealed class SlhDsaCore
         }
 
         EnsureSupportedAndAllowed();
+        PqcPemHelper.ValidateExactDerSequence(pkcs8PrivateKey);
 
         var key = SystemSlhDsa.ImportPkcs8PrivateKey(pkcs8PrivateKey);
         try

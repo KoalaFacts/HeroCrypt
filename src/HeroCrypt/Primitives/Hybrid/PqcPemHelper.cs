@@ -5,7 +5,7 @@ using HeroCrypt.Security;
 namespace HeroCrypt.Primitives.Hybrid;
 
 /// <summary>
-/// Strict PEM decoding helper for post-quantum cryptographic keys.
+/// Strict PEM and DER decoding helpers for post-quantum cryptographic keys.
 /// </summary>
 internal static class PqcPemHelper
 {
@@ -72,6 +72,64 @@ internal static class PqcPemHelper
         }
 
         return raw;
+    }
+
+    /// <summary>
+    /// Validates that <paramref name="der"/> is a single canonical DER ASN.1 SEQUENCE whose
+    /// declared length matches <paramref name="der"/> exactly (rejecting truncated or trailing bytes).
+    /// </summary>
+    /// <param name="der">The DER-encoded SubjectPublicKeyInfo or PKCS#8 PrivateKeyInfo bytes.</param>
+    /// <exception cref="CryptographicException">
+    /// Thrown when <paramref name="der"/> is not a canonical DER SEQUENCE or has trailing/truncated bytes.
+    /// </exception>
+    public static void ValidateExactDerSequence(ReadOnlySpan<byte> der)
+    {
+        if (der.Length < 2 || der[0] != 0x30)
+        {
+            throw new CryptographicException("Invalid DER-encoded key: expected ASN.1 SEQUENCE.");
+        }
+
+        var lengthByte = der[1];
+        int headerLength;
+        int contentLength;
+
+        if ((lengthByte & 0x80) == 0)
+        {
+            headerLength = 2;
+            contentLength = lengthByte;
+        }
+        else
+        {
+            var lengthOfLength = lengthByte & 0x7F;
+            if (lengthOfLength == 0 || lengthOfLength > 4 || der.Length < 2 + lengthOfLength)
+            {
+                throw new CryptographicException("Invalid DER-encoded key: malformed ASN.1 length.");
+            }
+
+            if (der[2] == 0)
+            {
+                throw new CryptographicException("Invalid DER-encoded key: non-canonical ASN.1 length.");
+            }
+
+            long parsed = 0;
+            for (var i = 0; i < lengthOfLength; i++)
+            {
+                parsed = (parsed << 8) | der[2 + i];
+            }
+
+            if (parsed < 128 || parsed > int.MaxValue)
+            {
+                throw new CryptographicException("Invalid DER-encoded key: non-canonical ASN.1 length.");
+            }
+
+            headerLength = 2 + lengthOfLength;
+            contentLength = (int)parsed;
+        }
+
+        if ((long)headerLength + contentLength != der.Length)
+        {
+            throw new CryptographicException("Invalid DER-encoded key: trailing or truncated bytes detected.");
+        }
     }
 }
 #endif

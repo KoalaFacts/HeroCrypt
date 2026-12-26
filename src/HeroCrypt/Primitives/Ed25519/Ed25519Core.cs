@@ -47,6 +47,36 @@ internal sealed class Ed25519Core
     public const int PRIVATE_KEY_SIZE = 32;
 
     /// <summary>
+    /// Size of expanded Ed25519 private keys (seed || publicKey) in bytes (64 bytes)
+    /// </summary>
+    public const int EXPANDED_PRIVATE_KEY_SIZE = 64;
+
+    /// <summary>
+    /// Size of canonical RFC 8410 DER SubjectPublicKeyInfo for Ed25519 in bytes (44 bytes)
+    /// </summary>
+    public const int SPKI_PUBLIC_KEY_SIZE = 44;
+
+    /// <summary>
+    /// Size of canonical RFC 8410 DER PKCS#8 PrivateKeyInfo for Ed25519 in bytes (48 bytes)
+    /// </summary>
+    public const int PKCS8_PRIVATE_KEY_SIZE = 48;
+
+    // RFC 8410 §4 SubjectPublicKeyInfo prefix: SEQUENCE { SEQUENCE { OID 1.3.101.112 }, BIT STRING (33 bytes, 0 unused) }
+    private static readonly byte[] SpkiPrefix =
+    [
+        0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00
+    ];
+
+    // RFC 8410 §7 PKCS#8 PrivateKeyInfo prefix: SEQUENCE { INTEGER 0, SEQUENCE { OID 1.3.101.112 }, OCTET STRING { OCTET STRING (32) } }
+    private static readonly byte[] Pkcs8Prefix =
+    [
+        0x30, 0x2E, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20
+    ];
+
+    // OID 1.3.101.112 (id-Ed25519) content bytes
+    private static readonly byte[] Ed25519OidBytes = [0x2B, 0x65, 0x70];
+
+    /// <summary>
     /// Generates a new Ed25519 key pair
     /// </summary>
     /// <returns>A tuple containing the private key (seed) and public key</returns>
@@ -62,58 +92,314 @@ internal sealed class Ed25519Core
     }
 
     /// <summary>
-    /// Derives the public key from a private key (seed)
+    /// Derives the public key from a private key (32-byte seed, 64-byte expanded key, or RFC 8410 DER PKCS#8).
+    /// For 64-byte expanded keys, only the first 32 bytes (seed) are used.
     /// </summary>
-    /// <param name="privateKey">The private key seed (32 bytes)</param>
+    /// <param name="privateKey">The private key (32-byte seed, 64-byte expanded, or RFC 8410 DER PKCS#8).</param>
     /// <returns>The corresponding public key (32 bytes)</returns>
     public byte[] DerivePublicKey(ReadOnlySpan<byte> privateKey)
     {
         policy.ValidateSignature("ED25519");
-        ValidatePrivateKey(privateKey);
-        return impl.DerivePublicKey(privateKey.ToArray());
+        byte[] seed = new byte[PRIVATE_KEY_SIZE];
+        try
+        {
+            ExtractSeed(privateKey, seed);
+            return impl.DerivePublicKey(seed);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(seed);
+        }
     }
 
     /// <summary>
-    /// Signs a message using the private key
+    /// Signs a message using the private key (32-byte seed, 64-byte expanded key, or RFC 8410 DER PKCS#8).
+    /// For 64-byte expanded keys, only the first 32 bytes (seed) are used.
     /// </summary>
     /// <param name="message">The message to sign</param>
-    /// <param name="privateKey">The private key seed (32 bytes)</param>
+    /// <param name="privateKey">The private key (32-byte seed, 64-byte expanded, or RFC 8410 DER PKCS#8).</param>
     /// <returns>The signature (64 bytes)</returns>
     public byte[] Sign(ReadOnlySpan<byte> message, ReadOnlySpan<byte> privateKey)
     {
         policy.ValidateSignature("ED25519");
-        ValidatePrivateKey(privateKey);
-        return impl.Sign(message.ToArray(), privateKey.ToArray());
+        byte[] seed = new byte[PRIVATE_KEY_SIZE];
+        try
+        {
+            ExtractSeed(privateKey, seed);
+            return impl.Sign(message.ToArray(), seed);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(seed);
+        }
     }
 
     /// <summary>
-    /// Verifies a signature against a message using the public key
+    /// Verifies a signature against a message using the public key (32-byte raw or 44-byte RFC 8410 DER SPKI).
+    /// Throws <see cref="ArgumentException"/> or <see cref="CryptographicException"/> on invalid public key format
+    /// or non-canonical public key encoding; returns <c>false</c> for invalid signatures.
     /// </summary>
     /// <param name="message">The message that was signed</param>
     /// <param name="signature">The signature to verify (64 bytes)</param>
-    /// <param name="publicKey">The public key (32 bytes)</param>
+    /// <param name="publicKey">The public key (32-byte raw or 44-byte RFC 8410 DER SPKI)</param>
     /// <returns>True if the signature is valid, false otherwise</returns>
     public bool Verify(ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKey)
     {
         policy.ValidateSignature("ED25519");
-        if (publicKey.Length != PUBLIC_KEY_SIZE)
+        byte[] rawPublicKey = new byte[PUBLIC_KEY_SIZE];
+        try
         {
-            throw new ArgumentException("Public key must be 32 bytes", nameof(publicKey));
-        }
-        if (signature.Length != SIGNATURE_SIZE)
-        {
-            throw new ArgumentException("Signature must be 64 bytes", nameof(signature));
-        }
+            ExtractPublicKey(publicKey, rawPublicKey);
+            if (!impl.IsCanonicalPublicKey(rawPublicKey))
+            {
+                throw new CryptographicException("Ed25519 public key is not a canonical point encoding.");
+            }
 
-        return impl.Verify(message.ToArray(), signature.ToArray(), publicKey.ToArray());
+            if (signature.Length != SIGNATURE_SIZE)
+            {
+                throw new ArgumentException("Signature must be 64 bytes", nameof(signature));
+            }
+
+            return impl.Verify(message.ToArray(), signature.ToArray(), rawPublicKey);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(rawPublicKey);
+        }
     }
 
-    private void ValidatePrivateKey(ReadOnlySpan<byte> privateKey)
+    /// <summary>
+    /// Exports an Ed25519 private key in canonical 48-byte RFC 8410 DER PKCS#8 format.
+    /// </summary>
+    /// <param name="privateKey">32-byte seed, 64-byte expanded key, or RFC 8410 DER PKCS#8 key.</param>
+    /// <returns>The 48-byte RFC 8410 DER PKCS#8 private key.</returns>
+    public static byte[] ExportPkcs8PrivateKey(ReadOnlySpan<byte> privateKey)
     {
-        if (privateKey.Length != PRIVATE_KEY_SIZE)
+        Span<byte> seed = stackalloc byte[PRIVATE_KEY_SIZE];
+        try
         {
-            throw new ArgumentException("Private key must be 32 bytes", nameof(privateKey));
+            ExtractSeed(privateKey, seed);
+            var pkcs8 = new byte[PKCS8_PRIVATE_KEY_SIZE];
+            Pkcs8Prefix.CopyTo(pkcs8, 0);
+            seed.CopyTo(pkcs8.AsSpan(Pkcs8Prefix.Length));
+            return pkcs8;
         }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(seed);
+        }
+    }
+
+    /// <summary>
+    /// Exports an Ed25519 private key in 64-byte expanded format (<c>seed || publicKey</c>).
+    /// The public key suffix is always freshly derived from the seed.
+    /// </summary>
+    /// <param name="privateKey">32-byte seed, 64-byte expanded key, or RFC 8410 DER PKCS#8 key.</param>
+    /// <returns>The 64-byte expanded private key.</returns>
+    public static byte[] ExportExpandedPrivateKey(ReadOnlySpan<byte> privateKey)
+    {
+        byte[] seed = new byte[PRIVATE_KEY_SIZE];
+        byte[] pub = [];
+        try
+        {
+            ExtractSeed(privateKey, seed);
+            pub = new Ed25519Impl().DerivePublicKey(seed);
+            var expanded = new byte[EXPANDED_PRIVATE_KEY_SIZE];
+            seed.CopyTo(expanded, 0);
+            pub.CopyTo(expanded, PRIVATE_KEY_SIZE);
+            return expanded;
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(seed);
+            SecureMemoryOperations.SecureClear(pub);
+        }
+    }
+
+    /// <summary>
+    /// Exports an Ed25519 public key in canonical 44-byte RFC 8410 DER SubjectPublicKeyInfo format.
+    /// </summary>
+    /// <param name="publicKey">32-byte raw public key or 44-byte RFC 8410 DER SPKI.</param>
+    /// <returns>The 44-byte RFC 8410 DER SubjectPublicKeyInfo.</returns>
+    public static byte[] ExportSubjectPublicKeyInfo(ReadOnlySpan<byte> publicKey)
+    {
+        Span<byte> raw = stackalloc byte[PUBLIC_KEY_SIZE];
+        ExtractPublicKey(publicKey, raw);
+        var spki = new byte[SPKI_PUBLIC_KEY_SIZE];
+        SpkiPrefix.CopyTo(spki, 0);
+        raw.CopyTo(spki.AsSpan(SpkiPrefix.Length));
+        return spki;
+    }
+
+    /// <summary>
+    /// Strictly extracts the 32-byte Ed25519 seed from a 32-byte raw seed, 64-byte expanded key
+    /// (ignoring the suffix bytes), or canonical RFC 8410 DER PKCS#8 <c>PrivateKeyInfo</c>.
+    /// </summary>
+    internal static void ExtractSeed(ReadOnlySpan<byte> privateKey, Span<byte> seedDestination)
+    {
+        if (seedDestination.Length != PRIVATE_KEY_SIZE)
+        {
+            throw new ArgumentException("Seed destination must be 32 bytes.", nameof(seedDestination));
+        }
+
+        if (privateKey.Length == PRIVATE_KEY_SIZE)
+        {
+            privateKey.CopyTo(seedDestination);
+            return;
+        }
+
+        if (privateKey.Length == EXPANDED_PRIVATE_KEY_SIZE)
+        {
+            // SECURITY: ALWAYS re-derive exclusively from the first 32 bytes (seed);
+            // never trust or read the trailing 32 bytes.
+            privateKey[..PRIVATE_KEY_SIZE].CopyTo(seedDestination);
+            return;
+        }
+
+        if (privateKey.Length > 0 && privateKey[0] == 0x30)
+        {
+            ParseRfc8410Pkcs8PrivateKey(privateKey, seedDestination);
+            return;
+        }
+
+        throw new ArgumentException(
+            $"Ed25519 private key must be a 32-byte seed, 64-byte expanded key, or RFC 8410 DER PKCS#8 key (got {privateKey.Length} bytes).",
+            nameof(privateKey));
+    }
+
+    /// <summary>
+    /// Strictly extracts the 32-byte raw Ed25519 public key from a 32-byte raw key or
+    /// canonical 44-byte RFC 8410 DER <c>SubjectPublicKeyInfo</c>.
+    /// </summary>
+    internal static void ExtractPublicKey(ReadOnlySpan<byte> publicKey, Span<byte> rawDestination)
+    {
+        if (rawDestination.Length != PUBLIC_KEY_SIZE)
+        {
+            throw new ArgumentException("Public key destination must be 32 bytes.", nameof(rawDestination));
+        }
+
+        if (publicKey.Length == PUBLIC_KEY_SIZE)
+        {
+            publicKey.CopyTo(rawDestination);
+            return;
+        }
+
+        if (publicKey.Length == SPKI_PUBLIC_KEY_SIZE)
+        {
+            if (!publicKey[..SpkiPrefix.Length].SequenceEqual(SpkiPrefix))
+            {
+                throw new CryptographicException("Invalid RFC 8410 Ed25519 SubjectPublicKeyInfo prefix, OID, or parameters.");
+            }
+
+            publicKey.Slice(SpkiPrefix.Length, PUBLIC_KEY_SIZE).CopyTo(rawDestination);
+            return;
+        }
+
+        if (publicKey.Length > 0 && publicKey[0] == 0x30)
+        {
+            throw new CryptographicException(
+                $"Invalid RFC 8410 Ed25519 SubjectPublicKeyInfo length ({publicKey.Length} bytes; expected {SPKI_PUBLIC_KEY_SIZE} bytes with no trailing data).");
+        }
+
+        throw new ArgumentException(
+            $"Ed25519 public key must be 32 raw bytes or a 44-byte RFC 8410 DER SubjectPublicKeyInfo (got {publicKey.Length} bytes).",
+            nameof(publicKey));
+    }
+
+    private static void ParseRfc8410Pkcs8PrivateKey(ReadOnlySpan<byte> der, Span<byte> seedDestination)
+    {
+        int outerOffset = 0;
+        if (!TryReadDerTlv(der, ref outerOffset, 0x30, out var pkiContent) || outerOffset != der.Length)
+        {
+            throw new CryptographicException("Invalid RFC 8410 Ed25519 PKCS#8 DER encoding or trailing bytes.");
+        }
+
+        int offset = 0;
+        // version INTEGER ::= 0
+        if (!TryReadDerTlv(pkiContent, ref offset, 0x02, out var version) || version.Length != 1 || version[0] != 0x00)
+        {
+            throw new CryptographicException("Invalid RFC 8410 Ed25519 PKCS#8 version (expected 0).");
+        }
+
+        // algorithmIdentifier SEQUENCE { OID 1.3.101.112 } (parameters MUST be absent)
+        if (!TryReadDerTlv(pkiContent, ref offset, 0x30, out var algIdContent))
+        {
+            throw new CryptographicException("Missing or invalid AlgorithmIdentifier in RFC 8410 Ed25519 PKCS#8 key.");
+        }
+
+        int algOffset = 0;
+        if (!TryReadDerTlv(algIdContent, ref algOffset, 0x06, out var oid) ||
+            !oid.SequenceEqual(Ed25519OidBytes) ||
+            algOffset != algIdContent.Length)
+        {
+            throw new CryptographicException("Invalid Ed25519 OID or unexpected AlgorithmIdentifier parameters (RFC 8410 requires absent parameters).");
+        }
+
+        // privateKey OCTET STRING wrapping CurvePrivateKey OCTET STRING (exact 32 bytes)
+        if (!TryReadDerTlv(pkiContent, ref offset, 0x04, out var wrappedKey) || offset != pkiContent.Length)
+        {
+            throw new CryptographicException("Invalid privateKey OCTET STRING or trailing bytes in RFC 8410 Ed25519 PKCS#8 key.");
+        }
+
+        int innerOffset = 0;
+        if (!TryReadDerTlv(wrappedKey, ref innerOffset, 0x04, out var rawSeed) ||
+            rawSeed.Length != PRIVATE_KEY_SIZE ||
+            innerOffset != wrappedKey.Length)
+        {
+            throw new CryptographicException("Invalid nested CurvePrivateKey OCTET STRING (expected exact 32 bytes with no trailing data).");
+        }
+
+        rawSeed.CopyTo(seedDestination);
+    }
+
+    private static bool TryReadDerTlv(ReadOnlySpan<byte> input, ref int offset, byte expectedTag, out ReadOnlySpan<byte> content)
+    {
+        content = default;
+        if (offset >= input.Length || input[offset] != expectedTag)
+        {
+            return false;
+        }
+
+        offset++;
+        if (offset >= input.Length)
+        {
+            return false;
+        }
+
+        int len = input[offset++];
+        if ((len & 0x80) != 0)
+        {
+            int numLenBytes = len & 0x7F;
+            if (numLenBytes == 0 || numLenBytes > 4 || offset + numLenBytes > input.Length)
+            {
+                return false;
+            }
+
+            if (input[offset] == 0x00)
+            {
+                return false;
+            }
+
+            len = 0;
+            for (int i = 0; i < numLenBytes; i++)
+            {
+                len = (len << 8) | input[offset++];
+            }
+
+            if (len < 128)
+            {
+                return false;
+            }
+        }
+
+        if (len < 0 || offset + len > input.Length)
+        {
+            return false;
+        }
+
+        content = input.Slice(offset, len);
+        offset += len;
+        return true;
     }
 }
 
@@ -266,6 +552,42 @@ internal sealed partial class Ed25519Impl
         ClearArray(r);
 
         return sig;
+    }
+
+    /// <summary>
+    /// Validates that a 32-byte Ed25519 public key uses canonical <c>y &lt; p</c> encoding,
+    /// lies on the curve, and does not use a non-canonical sign-bit-1 encoding of <c>x == 0</c>.
+    /// </summary>
+    internal bool IsCanonicalPublicKey(byte[] pk)
+    {
+        if (pk.Length != 32 || !XEdCanonical(pk, signBit: true))
+        {
+            return false;
+        }
+
+        var xBytes = new byte[32];
+        long[][] q = [];
+        try
+        {
+            q = NewXEdPoint();
+            if (!Unpackneg(q, pk))
+            {
+                return false;
+            }
+
+            Pack25519(xBytes, q[0]);
+            if ((pk[31] & 128) != 0 && IsAllZero32(xBytes))
+            {
+                return false;
+            }
+
+            return true;
+        }
+        finally
+        {
+            ClearArray(xBytes);
+            ClearXEdPoint(q);
+        }
     }
 
     /// <summary>

@@ -65,77 +65,75 @@ public sealed class Ed25519Builder : IDisposable
 
     /// <summary>
     /// Sets the private key for signing or key derivation operations.
+    /// Accepts a 32-byte raw seed, a 64-byte expanded key (using only the first 32 bytes),
+    /// or canonical RFC 8410 DER PKCS#8 <c>PrivateKeyInfo</c>.
     /// </summary>
-    /// <param name="privateKey">The 32-byte private key seed.</param>
+    /// <param name="privateKey">The private key bytes.</param>
     /// <returns>The builder instance for method chaining.</returns>
     /// <exception cref="ArgumentNullException">If privateKey is null.</exception>
-    /// <exception cref="ArgumentException">If privateKey is not 32 bytes.</exception>
+    /// <exception cref="ArgumentException">If privateKey length is unsupported.</exception>
+    /// <exception cref="System.Security.Cryptography.CryptographicException">If DER PKCS#8 encoding is invalid.</exception>
     public Ed25519Builder WithPrivateKey(byte[] privateKey)
     {
         ArgumentHelper.ThrowIfNull(privateKey);
-        if (privateKey.Length != PrivateKeySize)
-        {
-            throw new ArgumentException($"Private key must be {PrivateKeySize} bytes, but was {privateKey.Length} bytes.", nameof(privateKey));
-        }
-
-        ClearPrivateKey();
-        this.privateKey = [.. privateKey];
-        return this;
+        return WithPrivateKey(privateKey.AsSpan());
     }
 
     /// <summary>
     /// Sets the private key for signing or key derivation operations.
+    /// Accepts a 32-byte raw seed, a 64-byte expanded key (using only the first 32 bytes),
+    /// or canonical RFC 8410 DER PKCS#8 <c>PrivateKeyInfo</c>.
     /// </summary>
-    /// <param name="privateKey">The 32-byte private key seed.</param>
+    /// <param name="privateKey">The private key bytes.</param>
     /// <returns>The builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentException">If privateKey is not 32 bytes.</exception>
+    /// <exception cref="ArgumentException">If privateKey length is unsupported.</exception>
+    /// <exception cref="System.Security.Cryptography.CryptographicException">If DER PKCS#8 encoding is invalid.</exception>
     public Ed25519Builder WithPrivateKey(ReadOnlySpan<byte> privateKey)
     {
-        if (privateKey.Length != PrivateKeySize)
+        var extracted = new byte[PrivateKeySize];
+        try
         {
-            throw new ArgumentException($"Private key must be {PrivateKeySize} bytes, but was {privateKey.Length} bytes.", nameof(privateKey));
+            Ed25519Core.ExtractSeed(privateKey, extracted);
+            ClearPrivateKey();
+            this.privateKey = extracted;
+            extracted = [];
+            return this;
         }
-
-        ClearPrivateKey();
-        this.privateKey = privateKey.ToArray();
-        return this;
+        finally
+        {
+            SecureMemoryOperations.SecureClear(extracted);
+        }
     }
 
     /// <summary>
     /// Sets the public key for signature verification operations.
+    /// Accepts a 32-byte raw public key or a 44-byte canonical RFC 8410 DER <c>SubjectPublicKeyInfo</c>.
     /// </summary>
-    /// <param name="publicKey">The 32-byte public key.</param>
+    /// <param name="publicKey">The public key bytes.</param>
     /// <returns>The builder instance for method chaining.</returns>
     /// <exception cref="ArgumentNullException">If publicKey is null.</exception>
-    /// <exception cref="ArgumentException">If publicKey is not 32 bytes.</exception>
+    /// <exception cref="ArgumentException">If publicKey length is unsupported.</exception>
+    /// <exception cref="System.Security.Cryptography.CryptographicException">If DER SPKI encoding is invalid.</exception>
     public Ed25519Builder WithPublicKey(byte[] publicKey)
     {
         ArgumentHelper.ThrowIfNull(publicKey);
-        if (publicKey.Length != PublicKeySize)
-        {
-            throw new ArgumentException($"Public key must be {PublicKeySize} bytes, but was {publicKey.Length} bytes.", nameof(publicKey));
-        }
-
-        ClearPublicKey();
-        this.publicKey = [.. publicKey];
-        return this;
+        return WithPublicKey(publicKey.AsSpan());
     }
 
     /// <summary>
     /// Sets the public key for signature verification operations.
+    /// Accepts a 32-byte raw public key or a 44-byte canonical RFC 8410 DER <c>SubjectPublicKeyInfo</c>.
     /// </summary>
-    /// <param name="publicKey">The 32-byte public key.</param>
+    /// <param name="publicKey">The public key bytes.</param>
     /// <returns>The builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentException">If publicKey is not 32 bytes.</exception>
+    /// <exception cref="ArgumentException">If publicKey length is unsupported.</exception>
+    /// <exception cref="System.Security.Cryptography.CryptographicException">If DER SPKI encoding is invalid.</exception>
     public Ed25519Builder WithPublicKey(ReadOnlySpan<byte> publicKey)
     {
-        if (publicKey.Length != PublicKeySize)
-        {
-            throw new ArgumentException($"Public key must be {PublicKeySize} bytes, but was {publicKey.Length} bytes.", nameof(publicKey));
-        }
-
+        var extracted = new byte[PublicKeySize];
+        Ed25519Core.ExtractPublicKey(publicKey, extracted);
         ClearPublicKey();
-        this.publicKey = publicKey.ToArray();
+        this.publicKey = extracted;
         return this;
     }
 
@@ -253,6 +251,79 @@ public sealed class Ed25519Builder : IDisposable
         ValidateSignature();
         return core.Verify(message!, signature!, publicKey!);
     }
+
+    /// <summary>
+    /// Exports the configured private key in canonical 48-byte RFC 8410 DER PKCS#8 format.
+    /// </summary>
+    /// <returns>The 48-byte RFC 8410 DER PKCS#8 private key.</returns>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">If private key is not set.</exception>
+    public byte[] ExportPkcs8PrivateKey()
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        ValidatePrivateKey();
+        return Ed25519Core.ExportPkcs8PrivateKey(privateKey!);
+    }
+
+    /// <summary>
+    /// Exports the configured private key in 64-byte expanded format (<c>seed || publicKey</c>).
+    /// </summary>
+    /// <returns>The 64-byte expanded private key.</returns>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">If private key is not set.</exception>
+    public byte[] ExportExpandedPrivateKey()
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        ValidatePrivateKey();
+        return Ed25519Core.ExportExpandedPrivateKey(privateKey!);
+    }
+
+    /// <summary>
+    /// Exports the public key (or derives it from the configured private key) in canonical 44-byte RFC 8410 DER SPKI format.
+    /// </summary>
+    /// <returns>The 44-byte RFC 8410 DER SubjectPublicKeyInfo.</returns>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">If neither public key nor private key is set.</exception>
+    public byte[] ExportSubjectPublicKeyInfo()
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        if (publicKey != null)
+        {
+            return Ed25519Core.ExportSubjectPublicKeyInfo(publicKey);
+        }
+
+        if (privateKey != null)
+        {
+            var derived = core.DerivePublicKey(privateKey);
+            return Ed25519Core.ExportSubjectPublicKeyInfo(derived);
+        }
+
+        throw new InvalidOperationException("Public key or private key has not been set.");
+    }
+
+    /// <summary>
+    /// Exports an Ed25519 private key in canonical 48-byte RFC 8410 DER PKCS#8 format.
+    /// </summary>
+    /// <param name="privateKey">32-byte seed, 64-byte expanded key, or RFC 8410 DER PKCS#8 key.</param>
+    /// <returns>The 48-byte RFC 8410 DER PKCS#8 private key.</returns>
+    public static byte[] ExportPkcs8PrivateKey(ReadOnlySpan<byte> privateKey)
+        => Ed25519Core.ExportPkcs8PrivateKey(privateKey);
+
+    /// <summary>
+    /// Exports an Ed25519 private key in 64-byte expanded format (<c>seed || publicKey</c>).
+    /// </summary>
+    /// <param name="privateKey">32-byte seed, 64-byte expanded key, or RFC 8410 DER PKCS#8 key.</param>
+    /// <returns>The 64-byte expanded private key.</returns>
+    public static byte[] ExportExpandedPrivateKey(ReadOnlySpan<byte> privateKey)
+        => Ed25519Core.ExportExpandedPrivateKey(privateKey);
+
+    /// <summary>
+    /// Exports an Ed25519 public key in canonical 44-byte RFC 8410 DER SubjectPublicKeyInfo format.
+    /// </summary>
+    /// <param name="publicKey">32-byte raw public key or 44-byte RFC 8410 DER SPKI.</param>
+    /// <returns>The 44-byte RFC 8410 DER SubjectPublicKeyInfo.</returns>
+    public static byte[] ExportSubjectPublicKeyInfo(ReadOnlySpan<byte> publicKey)
+        => Ed25519Core.ExportSubjectPublicKeyInfo(publicKey);
 
     private void ValidatePrivateKey()
     {

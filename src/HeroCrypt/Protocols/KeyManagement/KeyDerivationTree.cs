@@ -68,7 +68,7 @@ public class KeyDerivationTree : IDisposable
     /// <returns>Dictionary of paths to keys</returns>
     public Dictionary<string, byte[]> DeriveKeys(string[] paths)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(paths);
 #else
         if (paths == null)

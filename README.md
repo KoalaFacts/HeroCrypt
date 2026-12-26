@@ -140,7 +140,7 @@ The library targets the following frameworks. Target compatibility does not mean
 #### .NET 8.0+ Enhanced Features
 - ✅ Platform AES-GCM with a fixed 16-byte authentication tag; runtime/provider limits apply
 - 📝 Ed25519 uses HeroCrypt's managed implementation across supported target frameworks, not a built-in BCL implementation.
-- 📝 AES-GCM is unavailable when targeting .NET Standard 2.0; its operations throw `PlatformNotSupportedException`.
+- 📝 AES-GCM is unavailable when targeting .NET Standard 2.0/2.1; its operations throw `PlatformNotSupportedException`.
 
 #### .NET 10.0+ Only
 - ✅ **ML-KEM (FIPS 203)** - Post-quantum key encapsulation
@@ -148,10 +148,11 @@ The library targets the following frameworks. Target compatibility does not mean
 - ✅ **SLH-DSA (FIPS 205)** - Stateless hash-based signatures
 - ⚠️ Requires Windows CNG with PQC support or OpenSSL 3.5+
 
-### .NET Standard 2.0 Compatibility
+### .NET Standard 2.0 / 2.1 Compatibility
 
-When targeting .NET Standard 2.0, HeroCrypt automatically uses polyfills and fallback implementations:
-- Uses `RandomNumberGenerator.Create().GetBytes()` instead of `RandomNumberGenerator.Fill()`
+When targeting .NET Standard 2.0 or 2.1, HeroCrypt automatically uses polyfills and fallback implementations:
+- On .NET Standard 2.0, uses `RandomNumberGenerator.Create().GetBytes()` instead of `RandomNumberGenerator.Fill()` and volatile byte writes for `SecureClear`
+- On .NET Standard 2.1, uses `Span<T>` stream/hash/RNG APIs and `CryptographicOperations.ZeroMemory`
 - AES-GCM operations throw `PlatformNotSupportedException`; use ChaCha20-Poly1305 or XChaCha20-Poly1305 as an alternative
 - AES-CCM uses HeroCrypt's CBC-MAC/CTR construction over the platform AES primitive
 - Post-quantum cryptography is not available (compile-time excluded)

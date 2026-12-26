@@ -331,7 +331,7 @@ internal sealed class ChaCha20Core
     /// <param name="position">Position in bytes</param>
     public void Seek(Span<uint> state, long position)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (position < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(position));

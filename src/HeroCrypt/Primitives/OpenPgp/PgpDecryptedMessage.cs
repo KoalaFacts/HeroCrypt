@@ -1,4 +1,5 @@
 using System.Text;
+using HeroCrypt.Polyfills;
 
 namespace HeroCrypt.Primitives.OpenPgp;
 
@@ -131,11 +132,10 @@ public readonly struct PgpDecryptedMessage : IEquatable<PgpDecryptedMessage>
     /// <param name="stream">The destination stream.</param>
     public void WriteTo(Stream stream)
     {
+        ArgumentHelper.ThrowIfNull(stream);
 #if !NETSTANDARD2_0
-        ArgumentNullException.ThrowIfNull(stream);
         stream.Write(Data.Span);
 #else
-        if (stream == null) throw new ArgumentNullException(nameof(stream));
         var bytes = Data.ToArray();
         stream.Write(bytes, 0, bytes.Length);
 #endif
@@ -148,11 +148,10 @@ public readonly struct PgpDecryptedMessage : IEquatable<PgpDecryptedMessage>
     /// <param name="cancellationToken">Cancellation token.</param>
     public async ValueTask WriteToAsync(Stream stream, CancellationToken cancellationToken = default)
     {
+        ArgumentHelper.ThrowIfNull(stream);
 #if !NETSTANDARD2_0
-        ArgumentNullException.ThrowIfNull(stream);
         await stream.WriteAsync(Data, cancellationToken).ConfigureAwait(false);
 #else
-        if (stream == null) throw new ArgumentNullException(nameof(stream));
         var bytes = Data.ToArray();
         await stream.WriteAsync(bytes, 0, bytes.Length, cancellationToken).ConfigureAwait(false);
 #endif

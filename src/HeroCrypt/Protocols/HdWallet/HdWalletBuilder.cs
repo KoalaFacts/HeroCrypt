@@ -2,7 +2,7 @@ using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.HdWallet;
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 
 /// <summary>
 /// Result of HD wallet generation or derivation.

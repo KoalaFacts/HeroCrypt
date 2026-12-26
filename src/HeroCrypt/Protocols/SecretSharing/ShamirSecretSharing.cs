@@ -4,7 +4,7 @@ using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.SecretSharing;
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 
 /// <summary>
 /// Shamir's Secret Sharing (SSS) implementation

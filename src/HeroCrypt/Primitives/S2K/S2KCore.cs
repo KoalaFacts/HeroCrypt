@@ -393,7 +393,7 @@ internal sealed class S2KCore
     {
         if (hashAlgorithm == HashAlgorithmName.SHA256)
         {
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using var sha = SHA256.Create();
             return sha.ComputeHash(data);
 #else
@@ -402,7 +402,7 @@ internal sealed class S2KCore
         }
         if (hashAlgorithm == HashAlgorithmName.SHA384)
         {
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using var sha = SHA384.Create();
             return sha.ComputeHash(data);
 #else
@@ -411,7 +411,7 @@ internal sealed class S2KCore
         }
         if (hashAlgorithm == HashAlgorithmName.SHA512)
         {
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using var sha = SHA512.Create();
             return sha.ComputeHash(data);
 #else
@@ -425,7 +425,7 @@ internal sealed class S2KCore
 #pragma warning disable CA5351 // Do Not Use Broken Cryptographic Algorithms - required for OpenPGP interoperability
         if (hashAlgorithm == HashAlgorithmName.SHA1)
         {
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using var sha = SHA1.Create();
             return sha.ComputeHash(data);
 #else
@@ -434,7 +434,7 @@ internal sealed class S2KCore
         }
         if (hashAlgorithm == HashAlgorithmName.MD5)
         {
-#if NETSTANDARD2_0
+#if NETSTANDARD
             using var md5 = MD5.Create();
             return md5.ComputeHash(data);
 #else

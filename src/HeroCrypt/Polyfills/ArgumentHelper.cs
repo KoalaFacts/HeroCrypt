@@ -22,7 +22,7 @@ internal static class ArgumentHelper
         object? argument,
         [CallerArgumentExpression(nameof(argument))] string? paramName = null)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (argument == null)
         {
             throw new ArgumentNullException(paramName);
@@ -47,7 +47,7 @@ internal static class ArgumentHelper
         string? argument,
         [CallerArgumentExpression(nameof(argument))] string? paramName = null)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (argument == null)
         {
             throw new ArgumentNullException(paramName);
@@ -70,7 +70,7 @@ internal static class ArgumentHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ThrowIfNegative(int value, [CallerArgumentExpression(nameof(value))] string? paramName = null)
     {
-#if NETSTANDARD2_0 || NET8_0
+#if NETSTANDARD || NET8_0
         if (value < 0)
         {
             throw new ArgumentOutOfRangeException(paramName, value, "Value cannot be negative.");
@@ -89,7 +89,7 @@ internal static class ArgumentHelper
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ThrowIfNegativeOrZero(int value, [CallerArgumentExpression(nameof(value))] string? paramName = null)
     {
-#if NETSTANDARD2_0 || NET8_0
+#if NETSTANDARD || NET8_0
         if (value <= 0)
         {
             throw new ArgumentOutOfRangeException(paramName, value, "Value must be positive.");
@@ -109,7 +109,7 @@ internal static class ArgumentHelper
 #pragma warning disable CA1513 // Use ObjectDisposedException.ThrowIf - this IS the polyfill
     public static void ThrowIfDisposed(bool condition, object instance)
     {
-#if NETSTANDARD2_0 || NET8_0
+#if NETSTANDARD || NET8_0
         if (condition)
         {
             throw new ObjectDisposedException(instance.GetType().FullName);

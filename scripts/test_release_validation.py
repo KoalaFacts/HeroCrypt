@@ -12,7 +12,7 @@ import release_validation as release
 SHA = "a" * 40
 VERSION = "1.0.0"
 REPOSITORY = "https://github.com/KoalaFacts/HeroCrypt"
-FRAMEWORKS = ("netstandard2.0", "net8.0", "net9.0", "net10.0", "net11.0")
+FRAMEWORKS = ("netstandard2.0", "netstandard2.1", "net8.0", "net9.0", "net10.0", "net11.0")
 DOCS = ("README.md", "LICENSE", "THIRD-PARTY-NOTICES.md", "SECURITY.md", "PRODUCTION_READINESS.md")
 
 
@@ -297,7 +297,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('releases" --paginate', workflow)
         self.assertLess(workflow.index("release_validation.py validate"), workflow.index("gh release create"))
         self.assertIn("release_validation.py compare", workflow)
-        self.assertIn("netstandard2.0 net8.0 net9.0 net10.0 net11.0", workflow)
+        self.assertIn("netstandard2.0 netstandard2.1 net8.0 net9.0 net10.0 net11.0", workflow)
 
     def test_publish_uses_verified_sha_and_validates_before_oidc(self):
         workflow = self.workflow("publish-nuget.yml")

@@ -53,7 +53,7 @@ public static class SecureMemoryOperations
             return;
         }
 
-#if NET5_0_OR_GREATER
+#if NET5_0_OR_GREATER || NETSTANDARD2_1_OR_GREATER
         // Use the built-in cryptographically secure clear method
         CryptographicOperations.ZeroMemory(sensitiveData);
 #else
@@ -92,7 +92,7 @@ public static class SecureMemoryOperations
             return;
         }
 
-#if NET5_0_OR_GREATER
+#if NET5_0_OR_GREATER || NETSTANDARD2_1_OR_GREATER
         CryptographicOperations.ZeroMemory(sensitiveData);
 #else
         // On legacy runtimes, volatile writes resist removal as dead stores.
@@ -232,7 +232,7 @@ public static class SecureMemoryOperations
     /// <returns>Secure wrapper around the copied data</returns>
     public static SecureByteArray CreateSecureCopy(byte[] source)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(source);
 #else
         if (source == null)
@@ -398,7 +398,7 @@ public sealed class SecureByteArray : IDisposable
     /// <param name="source">Source data to copy</param>
     public SecureByteArray(byte[] source)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(source);
 #else
         if (source == null)
@@ -465,7 +465,7 @@ public sealed class SecureByteArray : IDisposable
     /// </remarks>
     public void WithBytes(Action<byte[]> action)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(action);
 #else
         if (action == null)
@@ -498,7 +498,7 @@ public sealed class SecureByteArray : IDisposable
     /// </remarks>
     public T WithBytes<T>(Func<byte[], T> func)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(func);
 #else
         if (func == null)
@@ -554,7 +554,7 @@ public sealed class SecureByteArray : IDisposable
     /// <param name="length">Number of bytes to copy</param>
     public void CopyFrom(byte[] source, int sourceIndex = 0, int destinationIndex = 0, int? length = null)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(source);
 #else
         if (source == null)
@@ -588,7 +588,7 @@ public sealed class SecureByteArray : IDisposable
 
     private void ThrowIfDisposed()
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ObjectDisposedException.ThrowIf(disposed, nameof(SecureByteArray));
 #else
         if (disposed)

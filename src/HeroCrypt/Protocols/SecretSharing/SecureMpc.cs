@@ -2,7 +2,7 @@ using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.SecretSharing;
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
 
 /// <summary>
 /// Reserved API for multi-party computation protocols.

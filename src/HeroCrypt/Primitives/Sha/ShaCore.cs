@@ -63,7 +63,7 @@ internal sealed class ShaCore
         // Validate hash algorithm against security policy
         policy.ValidateHash("MD5");
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var md5 = MD5.Create();
         return md5.ComputeHash(data);
 #else
@@ -87,7 +87,7 @@ internal sealed class ShaCore
         // Validate hash algorithm against security policy
         policy.ValidateHash("SHA-1");
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA1.Create();
         return sha.ComputeHash(data);
 #else
@@ -110,7 +110,7 @@ internal sealed class ShaCore
         // Validate hash algorithm against security policy
         policy.ValidateHash("SHA-256");
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA256.Create();
         return sha.ComputeHash(data);
 #else
@@ -128,7 +128,7 @@ internal sealed class ShaCore
         // Validate hash algorithm against security policy
         policy.ValidateHash("SHA-384");
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA384.Create();
         return sha.ComputeHash(data);
 #else
@@ -146,7 +146,7 @@ internal sealed class ShaCore
         // Validate hash algorithm against security policy
         policy.ValidateHash("SHA-512");
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA512.Create();
         return sha.ComputeHash(data);
 #else

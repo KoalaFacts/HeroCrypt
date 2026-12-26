@@ -82,7 +82,7 @@ internal sealed class Curve25519Core
     {
         policy.ValidateKeyAgreement("X25519");
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(privateKey);
 #else
         if (privateKey == null)
@@ -111,7 +111,7 @@ internal sealed class Curve25519Core
     {
         policy.ValidateKeyAgreement("X25519");
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(privateKey);
         ArgumentNullException.ThrowIfNull(publicKey);
 #else

@@ -488,7 +488,7 @@ internal static class PgpKeyEncryption
         {
             sharedSecret = ComputeCurve25519SharedSecret(ephemeralMpi, secretKey);
         }
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         else if (oid.AsSpan().SequenceEqual(NistP256Oid))
         {
             sharedSecret = ComputeNistEcdhSharedSecret(ephemeralMpi, secretKey, ECCurve.NamedCurves.nistP256);
@@ -673,7 +673,7 @@ internal static class PgpKeyEncryption
         }
     }
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
     /// <summary>
     /// Computes shared secret using NIST ECDH (P-256, P-384, P-521).
     /// </summary>
@@ -842,7 +842,7 @@ internal static class PgpKeyEncryption
     /// <returns>The wrapped key (8 bytes longer than input).</returns>
     public static byte[] AesKeyWrap(byte[] kek, byte[] plaintext)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(kek);
         ArgumentNullException.ThrowIfNull(plaintext);
 #else
@@ -923,7 +923,7 @@ internal static class PgpKeyEncryption
     /// <exception cref="CryptographicException">If integrity check fails.</exception>
     public static byte[] AesKeyUnwrap(byte[] kek, byte[] ciphertext)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(kek);
         ArgumentNullException.ThrowIfNull(ciphertext);
 #else

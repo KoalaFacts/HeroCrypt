@@ -95,7 +95,7 @@ public static class SecurityPolicy
     /// </summary>
     public static void WithLevel(SecurityLevel level, Action action)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(action);
 #else
         if (action == null) throw new ArgumentNullException(nameof(action));
@@ -110,7 +110,7 @@ public static class SecurityPolicy
     /// </summary>
     public static T WithLevel<T>(SecurityLevel level, Func<T> func)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(func);
 #else
         if (func == null) throw new ArgumentNullException(nameof(func));

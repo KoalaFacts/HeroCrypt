@@ -72,7 +72,7 @@ public sealed class DecryptionBuilder : IDisposable
 
     private void ThrowIfDisposed()
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (disposed)
         {
             throw new ObjectDisposedException(nameof(DecryptionBuilder));
@@ -187,7 +187,7 @@ public sealed class DecryptionBuilder : IDisposable
     /// <exception cref="ArgumentNullException">If <paramref name="configure"/> is null.</exception>
     public DecryptionBuilder WithSecurityPolicy(Func<SecurityPolicyOptions, SecurityPolicyOptions> configure)
     {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(configure);
 #else
         if (configure == null) throw new ArgumentNullException(nameof(configure));
@@ -768,7 +768,7 @@ public sealed class DecryptionBuilder : IDisposable
         return new XChaCha20Poly1305Core(effectivePolicy).Decrypt(ciphertext, key, nonce, aad);
     }
 
-#if NETSTANDARD2_0
+#if NETSTANDARD
     private static byte[] DecryptRsa(byte[] ciphertext, byte[] privateKeyBytes, RSAEncryptionPadding padding)
     {
         _ = ciphertext;

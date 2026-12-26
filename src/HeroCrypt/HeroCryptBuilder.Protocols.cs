@@ -7,7 +7,7 @@ namespace HeroCrypt;
 /// <inheritdoc/>
 public static partial class HeroCryptBuilder
 {
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
     // ═══════════════════════════════════════════════════════════════════════════
     // Message Exchange (Hybrid Encryption)
     // ═══════════════════════════════════════════════════════════════════════════

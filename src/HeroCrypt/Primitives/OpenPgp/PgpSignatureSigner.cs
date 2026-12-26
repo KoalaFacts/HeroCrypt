@@ -237,7 +237,7 @@ public sealed class PgpSignatureSigner : IDisposable
     {
         ThrowIfDisposed();
 
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(text);
 #else
         if (text == null) throw new ArgumentNullException(nameof(text));

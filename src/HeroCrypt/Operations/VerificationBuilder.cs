@@ -49,7 +49,7 @@ public sealed class VerificationBuilder : IDisposable
 
     private void ThrowIfDisposed()
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         if (disposed)
         {
             throw new ObjectDisposedException(nameof(VerificationBuilder));

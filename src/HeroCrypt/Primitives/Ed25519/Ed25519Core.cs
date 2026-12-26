@@ -875,7 +875,7 @@ internal sealed partial class Ed25519Impl
 
     private byte[] Sha512(byte[] m)
     {
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using var sha = SHA512.Create();
         return sha.ComputeHash(m);
 #else

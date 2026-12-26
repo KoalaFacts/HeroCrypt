@@ -6,7 +6,7 @@ This document outlines the planned development direction for HeroCrypt, includin
 
 HeroCrypt v1.0.0 provides a comprehensive cryptographic library with:
 - Production-ready core algorithms (Argon2, Blake2b, ChaCha20-Poly1305, AES-GCM, etc.)
-- Multi-framework support (.NET Standard 2.0, .NET 8/9/10)
+- Multi-framework support (.NET Standard 2.0/2.1, .NET 8/9/10/11)
 - Post-quantum cryptography support (.NET 10+)
 - Fluent builder APIs for ease of use
 - Extensive documentation and examples
@@ -106,9 +106,11 @@ HeroCrypt v1.0.0 provides a comprehensive cryptographic library with:
 | Framework | Status | End of Support |
 |-----------|--------|----------------|
 | .NET Standard 2.0 | Supported | Indefinite |
+| .NET Standard 2.1 | Supported | Indefinite |
 | .NET 8.0 LTS | Full Support | November 2026 |
 | .NET 9.0 | Full Support | May 2026 |
 | .NET 10.0 | Full Support | November 2028 |
+| .NET 11.0 | Full Support | May 2028 |
 
 ### Planned Support
 

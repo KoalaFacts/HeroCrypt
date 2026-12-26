@@ -426,7 +426,7 @@ public sealed class PgpMessageEncryptor : IDisposable
     public PgpEncryptedMessage EncryptText(string text)
     {
         ThrowIfDisposed();
-#if !NETSTANDARD2_0
+#if !NETSTANDARD
         ArgumentNullException.ThrowIfNull(text);
 #else
         if (text == null) throw new ArgumentNullException(nameof(text));
@@ -521,7 +521,7 @@ public sealed class PgpMessageEncryptor : IDisposable
         // SHA-1 is required by RFC 4880 for SEIPD v1 MDC - we cannot use a different hash
 #pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP SEIPD v1 specification
         byte[] mdcHash;
-#if NETSTANDARD2_0
+#if NETSTANDARD
         using (var sha1 = SHA1.Create())
         {
             sha1.TransformBlock(prefix, 0, prefix.Length, null, 0);

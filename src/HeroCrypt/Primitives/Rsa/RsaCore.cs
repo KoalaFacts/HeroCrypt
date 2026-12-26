@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Security.Cryptography;
+using HeroCrypt.Primitives.Common;
 using HeroCrypt.Security;
 
 namespace HeroCrypt.Primitives.Rsa;
@@ -23,25 +24,170 @@ internal sealed class RsaCore
     /// <returns>An <see cref="RsaKeyPair"/> containing the generated public and private keys.</returns>
     public RsaKeyPair GenerateKeyPair(int keySize)
     {
+        InputValidator.ValidateRsaKeySize(keySize, nameof(keySize));
+
+#if NETSTANDARD2_0
         using var rsa = RSA.Create();
         rsa.KeySize = keySize;
+#else
+        using var rsa = RSA.Create(keySize);
+#endif
         var parameters = rsa.ExportParameters(includePrivateParameters: true);
+        try
+        {
+            ValidateGeneratedParameters(parameters);
 
-        ValidateGeneratedParameters(parameters);
+            return new RsaKeyPair(
+                new RsaPublicKey(
+                    BytesToBigInteger(parameters.Modulus!),
+                    BytesToBigInteger(parameters.Exponent!)
+                ),
+                new RsaPrivateKey(
+                    BytesToBigInteger(parameters.Modulus!),
+                    BytesToBigInteger(parameters.D!),
+                    BytesToBigInteger(parameters.P!),
+                    BytesToBigInteger(parameters.Q!),
+                    BytesToBigInteger(parameters.Exponent!)
+                )
+            );
+        }
+        finally
+        {
+            Asn1KeyCodec.ClearRsaParameters(ref parameters);
+        }
+    }
 
-        return new RsaKeyPair(
-            new RsaPublicKey(
-                BytesToBigInteger(parameters.Modulus!),
-                BytesToBigInteger(parameters.Exponent!)
-            ),
-            new RsaPrivateKey(
-                BytesToBigInteger(parameters.Modulus!),
-                BytesToBigInteger(parameters.D!),
-                BytesToBigInteger(parameters.P!),
-                BytesToBigInteger(parameters.Q!),
-                BytesToBigInteger(parameters.Exponent!)
-            )
-        );
+    /// <summary>
+    /// Generates an RSA key pair encoded as DER PKCS#8 private key and DER SPKI public key.
+    /// </summary>
+    /// <param name="keySizeBits">The RSA key size in bits (minimum 2048).</param>
+    /// <returns>The DER-encoded PKCS#8 private key and SPKI public key.</returns>
+    public static (byte[] Pkcs8PrivateKey, byte[] SpkiPublicKey) GenerateDerKeyPair(int keySizeBits = 2048)
+    {
+        InputValidator.ValidateRsaKeySize(keySizeBits, nameof(keySizeBits));
+
+#if NETSTANDARD
+        using var rsa = RSA.Create();
+        rsa.KeySize = keySizeBits;
+        var parameters = rsa.ExportParameters(includePrivateParameters: true);
+        try
+        {
+            ValidateGeneratedParameters(parameters);
+            var pkcs8 = Asn1KeyCodec.EncodeRsaPkcs8PrivateKey(parameters);
+            var spki = Asn1KeyCodec.EncodeRsaSubjectPublicKeyInfo(parameters);
+            return (pkcs8, spki);
+        }
+        finally
+        {
+            Asn1KeyCodec.ClearRsaParameters(ref parameters);
+        }
+#else
+        using var rsa = RSA.Create(keySizeBits);
+        return (rsa.ExportPkcs8PrivateKey(), rsa.ExportSubjectPublicKeyInfo());
+#endif
+    }
+
+    /// <summary>
+    /// Signs data using a DER-encoded PKCS#8 RSA private key.
+    /// </summary>
+    /// <param name="data">The message bytes to sign.</param>
+    /// <param name="pkcs8PrivateKey">The RFC 5208 DER PKCS#8 private key.</param>
+    /// <param name="hashAlgorithm">The hash algorithm (SHA-256, SHA-384, or SHA-512).</param>
+    /// <param name="padding">The RSA signature padding (PKCS#1 v1.5 or PSS).</param>
+    /// <returns>The RSA signature bytes.</returns>
+    public static byte[] SignPkcs8(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> pkcs8PrivateKey,
+        HashAlgorithmName hashAlgorithm,
+        RSASignaturePadding padding)
+    {
+        ValidateSignVerifyParameters(hashAlgorithm, padding);
+
+        if (pkcs8PrivateKey.IsEmpty)
+        {
+            throw new ArgumentException("RSA private key cannot be empty.", nameof(pkcs8PrivateKey));
+        }
+
+#if NETSTANDARD
+        var parameters = Asn1KeyCodec.DecodeRsaPkcs8PrivateKey(pkcs8PrivateKey);
+        try
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportParameters(parameters);
+            ValidateMinimumKeySize(rsa.KeySize);
+            return rsa.SignData(data.ToArray(), hashAlgorithm, padding);
+        }
+        finally
+        {
+            Asn1KeyCodec.ClearRsaParameters(ref parameters);
+        }
+#else
+        Asn1KeyCodec.ValidateRsaPkcs8PrivateKey(pkcs8PrivateKey);
+        using var rsa = RSA.Create();
+        rsa.ImportPkcs8PrivateKey(pkcs8PrivateKey, out var bytesRead);
+        if (bytesRead != pkcs8PrivateKey.Length)
+        {
+            throw new CryptographicException("RSA PKCS#8 private key contains trailing bytes.");
+        }
+
+        ValidateMinimumKeySize(rsa.KeySize);
+        return rsa.SignData(data, hashAlgorithm, padding);
+#endif
+    }
+
+    /// <summary>
+    /// Verifies an RSA signature using a DER-encoded SubjectPublicKeyInfo public key.
+    /// </summary>
+    /// <param name="data">The message bytes that were signed.</param>
+    /// <param name="signature">The signature bytes to verify.</param>
+    /// <param name="spkiPublicKey">The RFC 5280 DER SubjectPublicKeyInfo public key.</param>
+    /// <param name="hashAlgorithm">The hash algorithm (SHA-256, SHA-384, or SHA-512).</param>
+    /// <param name="padding">The RSA signature padding (PKCS#1 v1.5 or PSS).</param>
+    /// <returns>True if the signature is valid; false if the signature does not match.</returns>
+    public static bool VerifySpki(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> signature,
+        ReadOnlySpan<byte> spkiPublicKey,
+        HashAlgorithmName hashAlgorithm,
+        RSASignaturePadding padding)
+    {
+        ValidateSignVerifyParameters(hashAlgorithm, padding);
+
+        if (spkiPublicKey.IsEmpty)
+        {
+            throw new ArgumentException("RSA public key cannot be empty.", nameof(spkiPublicKey));
+        }
+
+#if NETSTANDARD
+        var parameters = Asn1KeyCodec.DecodeRsaSubjectPublicKeyInfo(spkiPublicKey);
+        using var rsa = RSA.Create();
+        rsa.ImportParameters(parameters);
+        ValidateMinimumKeySize(rsa.KeySize);
+
+        if (signature.Length != rsa.KeySize / 8)
+        {
+            return false;
+        }
+
+        return rsa.VerifyData(data.ToArray(), signature.ToArray(), hashAlgorithm, padding);
+#else
+        Asn1KeyCodec.ValidateRsaSubjectPublicKeyInfo(spkiPublicKey);
+        using var rsa = RSA.Create();
+        rsa.ImportSubjectPublicKeyInfo(spkiPublicKey, out var bytesRead);
+        if (bytesRead != spkiPublicKey.Length)
+        {
+            throw new CryptographicException("RSA SubjectPublicKeyInfo public key contains trailing bytes.");
+        }
+
+        ValidateMinimumKeySize(rsa.KeySize);
+
+        if (signature.Length != rsa.KeySize / 8)
+        {
+            return false;
+        }
+
+        return rsa.VerifyData(data, signature, hashAlgorithm, padding);
+#endif
     }
 
     /// <summary>
@@ -104,9 +250,18 @@ internal sealed class RsaCore
     /// <returns>The digital signature.</returns>
     public byte[] Sign(byte[] data, RsaPrivateKey privateKey)
     {
-        using var rsa = RSA.Create();
-        rsa.ImportParameters(ToRsaParameters(privateKey));
-        return rsa.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var parameters = ToRsaParameters(privateKey);
+        try
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportParameters(parameters);
+            ValidateMinimumKeySize(rsa.KeySize);
+            return rsa.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        }
+        finally
+        {
+            Asn1KeyCodec.ClearRsaParameters(ref parameters);
+        }
     }
 
     /// <summary>
@@ -120,6 +275,12 @@ internal sealed class RsaCore
     {
         using var rsa = RSA.Create();
         rsa.ImportParameters(ToRsaParameters(publicKey));
+        ValidateMinimumKeySize(rsa.KeySize);
+        if (signature.Length != rsa.KeySize / 8)
+        {
+            return false;
+        }
+
         return rsa.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     }
 
@@ -277,6 +438,41 @@ internal sealed class RsaCore
             RsaPaddingMode.Oaep => RSAEncryptionPadding.CreateOaep(hashAlgorithm ?? HashAlgorithmName.SHA256),
             _ => throw new ArgumentOutOfRangeException(nameof(padding), padding, "Unsupported RSA padding mode.")
         };
+    }
+
+    private static void ValidateMinimumKeySize(int keySizeBits)
+    {
+        if (keySizeBits < InputValidator.MIN_SECURE_KEY_SIZE_BITS)
+        {
+            throw new CryptographicException(
+                $"RSA key size {keySizeBits} bits is below the minimum required {InputValidator.MIN_SECURE_KEY_SIZE_BITS} bits.");
+        }
+    }
+
+    private static void ValidateSignVerifyParameters(HashAlgorithmName hashAlgorithm, RSASignaturePadding padding)
+    {
+#if NETSTANDARD
+        if (padding is null)
+        {
+            throw new ArgumentNullException(nameof(padding));
+        }
+#else
+        ArgumentNullException.ThrowIfNull(padding);
+#endif
+
+        if (padding != RSASignaturePadding.Pkcs1 && padding != RSASignaturePadding.Pss)
+        {
+            throw new ArgumentException("Only PKCS#1 v1.5 and PSS RSA signature paddings are supported.", nameof(padding));
+        }
+
+        if (hashAlgorithm != HashAlgorithmName.SHA256 &&
+            hashAlgorithm != HashAlgorithmName.SHA384 &&
+            hashAlgorithm != HashAlgorithmName.SHA512)
+        {
+            throw new ArgumentException(
+                $"Unsupported hash algorithm '{hashAlgorithm.Name}'. Supported algorithms are SHA256, SHA384, and SHA512.",
+                nameof(hashAlgorithm));
+        }
     }
 
     private static void ValidateGeneratedParameters(RSAParameters parameters)

@@ -1,9 +1,10 @@
 using System.Security.Cryptography;
 using HeroCrypt.Operations.Internal;
 using HeroCrypt.Primitives.AesCmac;
-using HeroCrypt.Primitives.Common;
+using HeroCrypt.Primitives.Ecdsa;
 using HeroCrypt.Primitives.Ed25519;
 using HeroCrypt.Primitives.Poly1305;
+using HeroCrypt.Primitives.Rsa;
 using HeroCrypt.Primitives.Secp256k1;
 using HeroCrypt.Security;
 #if NET10_0_OR_GREATER
@@ -528,58 +529,26 @@ public sealed class SignatureBuilder : IDisposable
     }
 
     // RSA
-#if !NETSTANDARD
     private static byte[] SignRsa(byte[] data, byte[] privateKey, HashAlgorithmName hashAlgorithm, RSASignaturePadding padding)
     {
-        using var rsa = RSA.Create();
-        rsa.ImportPkcs8PrivateKey(privateKey, out _);
-        return rsa.SignData(data, hashAlgorithm, padding);
+        return RsaCore.SignPkcs8(data, privateKey, hashAlgorithm, padding);
     }
 
     private static bool VerifyRsa(byte[] data, byte[] signature, byte[] publicKey, HashAlgorithmName hashAlgorithm, RSASignaturePadding padding)
     {
-        try
-        {
-            using var rsa = RSA.Create();
-            rsa.ImportSubjectPublicKeyInfo(publicKey, out _);
-            return rsa.VerifyData(data, signature, hashAlgorithm, padding);
-        }
-        catch (CryptographicException) { return false; }
+        return RsaCore.VerifySpki(data, signature, publicKey, hashAlgorithm, padding);
     }
-#else
-    private static byte[] SignRsa(byte[] data, byte[] privateKey, HashAlgorithmName hashAlgorithm, RSASignaturePadding padding) =>
-        throw new NotSupportedException("RSA signing requires .NET 8.0 or greater.");
-
-    private static bool VerifyRsa(byte[] data, byte[] signature, byte[] publicKey, HashAlgorithmName hashAlgorithm, RSASignaturePadding padding) =>
-        throw new NotSupportedException("RSA verification requires .NET 8.0 or greater.");
-#endif
 
     // ECDSA NIST
-#if !NETSTANDARD
     private static byte[] SignEcdsa(byte[] data, byte[] privateKey, HashAlgorithmName hashAlgorithm, int curveSizeBits)
     {
-        using var ecdsa = ECDsa.Create(EccCurveSelector.GetECCurve(curveSizeBits));
-        ecdsa.ImportECPrivateKey(privateKey, out _);
-        return ecdsa.SignData(data, hashAlgorithm);
+        return EcdsaCore.SignDer(data, privateKey, hashAlgorithm, curveSizeBits);
     }
 
     private static bool VerifyEcdsa(byte[] data, byte[] signature, byte[] publicKey, HashAlgorithmName hashAlgorithm, int curveSizeBits)
     {
-        try
-        {
-            using var ecdsa = ECDsa.Create(EccCurveSelector.GetECCurve(curveSizeBits));
-            ecdsa.ImportSubjectPublicKeyInfo(publicKey, out _);
-            return ecdsa.VerifyData(data, signature, hashAlgorithm);
-        }
-        catch (CryptographicException) { return false; }
+        return EcdsaCore.VerifySpki(data, signature, publicKey, hashAlgorithm, curveSizeBits);
     }
-#else
-    private static byte[] SignEcdsa(byte[] data, byte[] privateKey, HashAlgorithmName hashAlgorithm, int curveSizeBits) =>
-        throw new NotSupportedException("ECDSA signing requires .NET 8.0 or greater.");
-
-    private static bool VerifyEcdsa(byte[] data, byte[] signature, byte[] publicKey, HashAlgorithmName hashAlgorithm, int curveSizeBits) =>
-        throw new NotSupportedException("ECDSA verification requires .NET 8.0 or greater.");
-#endif
 
     // Ed25519
     private static byte[] SignEd25519(byte[] data, byte[] privateKey, SecurityPolicyOptions policy)

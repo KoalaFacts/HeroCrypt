@@ -1,5 +1,4 @@
 #if NET10_0_OR_GREATER
-#pragma warning disable SYSLIB5006 // ML-DSA APIs may be marked experimental in preview SDKs
 using System.Security.Cryptography;
 using System.Text;
 using HeroCrypt.Security;
@@ -367,5 +366,4 @@ public class MLDsaBuilder : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
     }
 }
-#pragma warning restore SYSLIB5006
 #endif

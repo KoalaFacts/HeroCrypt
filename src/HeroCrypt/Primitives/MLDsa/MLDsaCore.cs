@@ -1,5 +1,7 @@
 #if NET10_0_OR_GREATER
-#pragma warning disable SYSLIB5006 // ML-DSA APIs may be marked experimental in preview SDKs
+#if !NET11_0_OR_GREATER
+#pragma warning disable SYSLIB5006 // .NET 10 marks ML-DSA PKCS#8/SPKI import/export as SYSLIB5006 (stabilized in .NET 11)
+#endif
 using System.Security.Cryptography;
 using HeroCrypt.Primitives.Hybrid;
 using HeroCrypt.Security;
@@ -570,6 +572,7 @@ public sealed class MLDsaCore
         }
 
         EnsureSupportedAndAllowed();
+        PqcPemHelper.ValidateExactDerSequence(subjectPublicKeyInfo);
 
         var key = SystemMLDsa.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo);
         try
@@ -639,6 +642,7 @@ public sealed class MLDsaCore
         }
 
         EnsureSupportedAndAllowed();
+        PqcPemHelper.ValidateExactDerSequence(pkcs8PrivateKey);
 
         var key = SystemMLDsa.ImportPkcs8PrivateKey(pkcs8PrivateKey);
         try
@@ -776,5 +780,7 @@ public sealed class MLDsaCore
         }
     }
 }
+#if !NET11_0_OR_GREATER
 #pragma warning restore SYSLIB5006
+#endif
 #endif

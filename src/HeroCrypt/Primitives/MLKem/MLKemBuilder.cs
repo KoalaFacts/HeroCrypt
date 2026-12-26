@@ -1,7 +1,6 @@
 #if NET10_0_OR_GREATER
 using System.Security.Cryptography;
 using HeroCrypt.Security;
-#pragma warning disable SYSLIB5006 // ML-KEM APIs may be marked experimental in preview SDKs
 
 namespace HeroCrypt.Primitives.MLKem;
 
@@ -223,5 +222,4 @@ public class MLKemBuilder : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
     }
 }
-#pragma warning restore SYSLIB5006
 #endif

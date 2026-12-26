@@ -1,5 +1,4 @@
 #if NET10_0_OR_GREATER
-#pragma warning disable SYSLIB5006 // ML-KEM APIs may be marked experimental in preview SDKs
 using System.Security.Cryptography;
 using HeroCrypt.Primitives.Curve25519;
 using HeroCrypt.Primitives.Hkdf;
@@ -786,5 +785,4 @@ public sealed class XWingCore
         }
     }
 }
-#pragma warning restore SYSLIB5006
 #endif

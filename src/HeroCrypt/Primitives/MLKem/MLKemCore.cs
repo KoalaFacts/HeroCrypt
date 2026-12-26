@@ -1,9 +1,11 @@
 #if NET10_0_OR_GREATER
+#if !NET11_0_OR_GREATER
+#pragma warning disable SYSLIB5006 // .NET 10 marks ML-KEM PKCS#8/SPKI import/export as SYSLIB5006 (stabilized in .NET 11)
+#endif
 using System.Security.Cryptography;
 using HeroCrypt.Primitives.Hybrid;
 using HeroCrypt.Security;
 using SystemMLKem = System.Security.Cryptography.MLKem;
-#pragma warning disable SYSLIB5006 // ML-KEM APIs may be marked experimental in preview SDKs
 
 namespace HeroCrypt.Primitives.MLKem;
 
@@ -580,6 +582,7 @@ public sealed class MLKemCore
         }
 
         EnsureSupportedAndAllowed();
+        PqcPemHelper.ValidateExactDerSequence(subjectPublicKeyInfo);
 
         var key = SystemMLKem.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo);
         try
@@ -649,6 +652,7 @@ public sealed class MLKemCore
         }
 
         EnsureSupportedAndAllowed();
+        PqcPemHelper.ValidateExactDerSequence(pkcs8PrivateKey);
 
         var key = SystemMLKem.ImportPkcs8PrivateKey(pkcs8PrivateKey);
         try
@@ -794,5 +798,7 @@ public sealed class MLKemCore
         }
     }
 }
+#if !NET11_0_OR_GREATER
 #pragma warning restore SYSLIB5006
+#endif
 #endif

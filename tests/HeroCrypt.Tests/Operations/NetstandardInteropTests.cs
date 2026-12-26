@@ -1,5 +1,6 @@
 #if NET8_0_OR_GREATER
 #pragma warning disable IL2026, IL2070, IL2072, IL2075, IL2080, IL3050
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Runtime.Versioning;
@@ -31,6 +32,10 @@ public class NetstandardInteropTests : IDisposable
     private delegate byte[] Ed25519SignDelegate(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> data);
     private delegate bool Ed25519VerifyDelegate(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature);
 
+    private static readonly Lazy<string> NetstandardAssemblyPath = new(
+        ResolveOrBuildNetstandardAssemblyPath,
+        LazyThreadSafetyMode.ExecutionAndPublication);
+
     private readonly NetstandardHeroCryptLoadContext loadContext;
     private readonly Assembly nsAssembly;
     private readonly Type nsCryptoSignatures;
@@ -38,7 +43,7 @@ public class NetstandardInteropTests : IDisposable
 
     public NetstandardInteropTests()
     {
-        var netstandardDllPath = ResolveNetstandardAssemblyPath();
+        var netstandardDllPath = NetstandardAssemblyPath.Value;
         loadContext = new NetstandardHeroCryptLoadContext(netstandardDllPath);
         nsAssembly = loadContext.LoadFromAssemblyPath(netstandardDllPath);
 
@@ -287,7 +292,7 @@ public class NetstandardInteropTests : IDisposable
         }
     }
 
-    private static string ResolveNetstandardAssemblyPath()
+    private static string ResolveOrBuildNetstandardAssemblyPath()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         string? repoRoot = null;
@@ -323,8 +328,94 @@ public class NetstandardInteropTests : IDisposable
             return fallbackPath;
         }
 
-        throw new FileNotFoundException(
-            $"Could not find netstandard2.0 HeroCrypt.dll at '{preferredPath}' or '{fallbackPath}'. Build HeroCrypt for netstandard2.0 first.");
+        // Single-TFM CI matrix jobs build only their target runtime TFM (e.g. net8.0 or net11.0),
+        // so build HeroCrypt for netstandard2.0 on-demand once into an isolated temp directory.
+        return BuildNetstandardAssemblyOnDemand(repoRoot, preferredConfig);
+    }
+
+    private static string BuildNetstandardAssemblyOnDemand(string repoRoot, string configuration)
+    {
+        var projectPath = Path.Combine(repoRoot, "src", "HeroCrypt", "HeroCrypt.csproj");
+        var tempOutputDir = Path.Combine(
+            Path.GetTempPath(),
+            $"HeroCrypt-ns20-interop-{Environment.ProcessId}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempOutputDir);
+
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                if (Directory.Exists(tempOutputDir))
+                {
+                    Directory.Delete(tempOutputDir, recursive: true);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of temp build output.
+            }
+        };
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            WorkingDirectory = repoRoot,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        startInfo.ArgumentList.Add("build");
+        startInfo.ArgumentList.Add(projectPath);
+        startInfo.ArgumentList.Add("--configuration");
+        startInfo.ArgumentList.Add(configuration);
+        startInfo.ArgumentList.Add("--framework");
+        startInfo.ArgumentList.Add("netstandard2.0");
+        startInfo.ArgumentList.Add("--no-restore");
+        startInfo.ArgumentList.Add("-nr:false");
+        startInfo.ArgumentList.Add("-m:1");
+        startInfo.ArgumentList.Add("-p:GeneratePackageOnBuild=false");
+        startInfo.ArgumentList.Add("-o");
+        startInfo.ArgumentList.Add(tempOutputDir);
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start 'dotnet build' for netstandard2.0 interop assembly.");
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+
+        if (!process.WaitForExit(120_000))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Ignore kill errors on timeout.
+            }
+
+            throw new TimeoutException("Timed out building HeroCrypt (netstandard2.0) on-demand for interop tests.");
+        }
+
+        var stdout = stdoutTask.GetAwaiter().GetResult();
+        var stderr = stderrTask.GetAwaiter().GetResult();
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"On-demand build of HeroCrypt (netstandard2.0) failed with exit code {process.ExitCode}.{Environment.NewLine}STDOUT:{Environment.NewLine}{stdout}{Environment.NewLine}STDERR:{Environment.NewLine}{stderr}");
+        }
+
+        var outputDll = Path.Combine(tempOutputDir, "HeroCrypt.dll");
+        if (!File.Exists(outputDll))
+        {
+            throw new FileNotFoundException(
+                $"On-demand build succeeded but '{outputDll}' was not found.",
+                outputDll);
+        }
+
+        return outputDll;
     }
 
     private sealed class NetstandardHeroCryptLoadContext(string heroCryptPath)

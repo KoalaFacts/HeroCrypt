@@ -666,8 +666,14 @@ internal sealed class Argon2Core
         public int Lanes { get; init; }
         public int HashLength { get; init; }
         public Argon2Type Type { get; init; }
+
+        /// <summary>Gets the number of 1024-byte blocks per segment (floor(m / (4 * p))).</summary>
         public int SegmentLength => Memory / (4 * Lanes);
+
+        /// <summary>Gets the number of 1024-byte blocks per lane (4 * SegmentLength).</summary>
         public int BlocksPerLane => SegmentLength * 4;
+
+        /// <summary>Gets the actual memory block count rounded down to a multiple of 4 * p (m').</summary>
         public int ActualMemoryBlocks => BlocksPerLane * Lanes;
     }
 

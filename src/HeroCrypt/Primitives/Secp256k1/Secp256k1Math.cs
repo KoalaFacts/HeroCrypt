@@ -37,11 +37,14 @@ internal static class Secp256k1Math
     {
         public uint V0, V1, V2, V3, V4, V5, V6, V7;
 
-        public static Fe Zero => default;
-        public static Fe One => new() { V0 = 1 };
+        /// <summary>Gets the additive identity (zero) field element.</summary>
+        internal static Fe Zero => default;
+        /// <summary>Gets the multiplicative identity (one) field element.</summary>
+        internal static Fe One => new() { V0 = 1 };
 
+        /// <summary>Clears all limb values to zero using volatile writes.</summary>
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
-        public void Clear()
+        internal void Clear()
         {
             Volatile.Write(ref V0, 0);
             Volatile.Write(ref V1, 0);
@@ -60,10 +63,12 @@ internal static class Secp256k1Math
     {
         public Fe X, Y, Z;
 
-        public static ProjPoint Infinity => new() { Y = Fe.One };
+        /// <summary>Gets the projective point at infinity.</summary>
+        internal static ProjPoint Infinity => new() { Y = Fe.One };
 
+        /// <summary>Clears all projective coordinates to zero.</summary>
         [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
-        public void Clear()
+        internal void Clear()
         {
             X.Clear();
             Y.Clear();

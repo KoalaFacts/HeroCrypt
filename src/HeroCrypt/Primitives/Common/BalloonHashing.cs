@@ -77,6 +77,26 @@ public static class BalloonHashing
     public const long DEFAULT_MAX_MEMORY = 128L * 1024 * 1024;
 
     /// <summary>
+    /// Computes Balloon hash of a password using the default delta parameter.
+    /// Preserved for binary and reflection compatibility with earlier signatures.
+    /// </summary>
+    /// <param name="password">Password to hash.</param>
+    /// <param name="salt">Salt (recommended: 16+ bytes).</param>
+    /// <param name="spaceCost">Space cost (memory usage in blocks).</param>
+    /// <param name="timeCost">Time cost (number of mixing rounds).</param>
+    /// <param name="outputLength">Output hash length in bytes.</param>
+    /// <param name="hashAlgorithm">Hash algorithm to use.</param>
+    /// <returns>Derived hash.</returns>
+    public static byte[] Hash(
+        ReadOnlySpan<byte> password,
+        ReadOnlySpan<byte> salt,
+        int spaceCost,
+        int timeCost,
+        int outputLength,
+        HashAlgorithmName? hashAlgorithm) =>
+        Hash(password, salt, SecurityPolicy.CurrentPolicy, spaceCost, timeCost, outputLength, hashAlgorithm, DEFAULT_DELTA);
+
+    /// <summary>
     /// Computes Balloon hash of a password.
     /// </summary>
     /// <param name="password">Password to hash.</param>

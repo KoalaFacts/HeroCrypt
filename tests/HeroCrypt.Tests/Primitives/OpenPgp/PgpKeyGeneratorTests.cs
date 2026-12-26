@@ -2207,5 +2207,92 @@ public class PgpKeyGeneratorTests
                     .WithUserId(USER_ID)
                     .WithArgon2Passphrase(TEST_PASSPHRASE, passes: 1, parallelism: 0, memoryExponent: 16));
         }
+
+        [Fact]
+        public void GenerateRsa_V6_WithPassphraseAndSubkeys_PreservesCrtAndSigns()
+        {
+            // Arrange
+            var result = PgpKeyGenerator.Create()
+                .WithUserId(USER_ID)
+                .WithVersion(6)
+                .WithKeySize(2048)
+                .WithEncryptionSubkey()
+                .WithSigningSubkey()
+                .WithPassphrase(TEST_PASSPHRASE)
+                .GenerateRsa();
+
+            // Act & Assert master key
+            Assert.Equal(6, result.Version);
+            Assert.True(result.SecretKeyRing.MasterKey.IsEncrypted);
+            var decryptedMaster = result.SecretKeyRing.MasterKey.Decrypt(TEST_PASSPHRASE);
+            var (n, _) = decryptedMaster.PublicKey.ReadRsaKey();
+            var (_, p, q, u) = decryptedMaster.ReadRsaSecretKey();
+            Assert.Equal(n, p * q);
+            Assert.Equal(System.Numerics.BigInteger.One, (p * u) % q);
+
+            // Assert all subkeys decrypt cleanly with intact CRT parameters
+            Assert.Equal(2, result.SecretKeyRing.Subkeys.Count);
+            foreach (var subkey in result.SecretKeyRing.Subkeys)
+            {
+                Assert.True(subkey.IsEncrypted);
+                var decryptedSubkey = subkey.Decrypt(TEST_PASSPHRASE);
+                var (sn, _) = decryptedSubkey.PublicKey.ReadRsaKey();
+                var (_, sp, sq, su) = decryptedSubkey.ReadRsaSecretKey();
+                Assert.Equal(sn, sp * sq);
+                Assert.Equal(System.Numerics.BigInteger.One, (sp * su) % sq);
+            }
+
+            // Sign and verify with decrypted V6 master key
+            var data = TestHelpers.RandomBytes(100);
+            using var signer = PgpSignatureSigner.Create().WithSecretKey(decryptedMaster);
+            var signedMessage = signer.Sign(data);
+            using var verifier = PgpSignatureVerifier.Create().WithPublicKey(result.MasterPublicKey);
+            Assert.True(verifier.Verify(signedMessage).IsValid);
+        }
+
+        [Fact]
+        public void GenerateRsa_V6_WithArgon2Passphrase_PreservesCrtParameters()
+        {
+            // Arrange
+            var result = PgpKeyGenerator.Create()
+                .WithUserId(USER_ID)
+                .WithVersion(6)
+                .WithKeySize(2048)
+                .WithArgon2Passphrase(TEST_PASSPHRASE, passes: 1, parallelism: 1, memoryExponent: 10)
+                .GenerateRsa();
+
+            // Act
+            Assert.Equal(6, result.Version);
+            Assert.True(result.SecretKeyRing.MasterKey.IsEncrypted);
+            Assert.Equal(S2KType.Argon2, result.SecretKeyRing.MasterKey.S2KSpecifier!.Value.Type);
+            var decrypted = result.SecretKeyRing.MasterKey.Decrypt(TEST_PASSPHRASE);
+            var (n, _) = decrypted.PublicKey.ReadRsaKey();
+            var (_, p, q, u) = decrypted.ReadRsaSecretKey();
+
+            // Assert
+            Assert.Equal(n, p * q);
+            Assert.Equal(System.Numerics.BigInteger.One, (p * u) % q);
+        }
+
+        [Fact]
+        public void GenerateRsa_V4_WithPassphrase_PreservesCrtParameters()
+        {
+            // Arrange
+            var result = PgpKeyGenerator.Create()
+                .WithUserId(USER_ID)
+                .WithVersion(4)
+                .WithKeySize(2048)
+                .WithPassphrase(TEST_PASSPHRASE)
+                .GenerateRsa();
+
+            // Act
+            var decrypted = result.SecretKeyRing.MasterKey.Decrypt(TEST_PASSPHRASE);
+            var (n, _) = decrypted.PublicKey.ReadRsaKey();
+            var (_, p, q, u) = decrypted.ReadRsaSecretKey();
+
+            // Assert
+            Assert.Equal(n, p * q);
+            Assert.Equal(System.Numerics.BigInteger.One, (p * u) % q);
+        }
     }
 }

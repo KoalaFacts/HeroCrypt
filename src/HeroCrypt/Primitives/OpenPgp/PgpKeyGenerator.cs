@@ -1064,12 +1064,13 @@ public sealed class PgpKeyGenerator
             AES_256_KEY_SIZE,
             HashAlgorithmName.SHA256);
 
+        byte[]? sha1Hash = null;
+        byte[]? plaintextWithHash = null;
         try
         {
             // Calculate SHA-1 hash of secret material for integrity (S2KUsage 254)
             // SHA-1 is required by RFC 4880 for S2KUsage 254 - we cannot use a different hash
 #pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP specification
-            byte[] sha1Hash;
 #if NETSTANDARD
             using (var sha1 = SHA1.Create())
             {
@@ -1081,7 +1082,7 @@ public sealed class PgpKeyGenerator
 #pragma warning restore CA5350
 
             // Plaintext for encryption: secret material + SHA-1 hash
-            byte[] plaintextWithHash = new byte[secretMaterial.Length + 20];
+            plaintextWithHash = new byte[secretMaterial.Length + 20];
             secretMaterial.CopyTo(plaintextWithHash.AsSpan());
             sha1Hash.CopyTo(plaintextWithHash.AsSpan(secretMaterial.Length));
 
@@ -1112,6 +1113,14 @@ public sealed class PgpKeyGenerator
         {
             // Clear sensitive data (caller is responsible for clearing passphraseBytes)
             SecureMemoryOperations.SecureClear(encryptionKey);
+            if (plaintextWithHash != null)
+            {
+                SecureMemoryOperations.SecureClear(plaintextWithHash);
+            }
+            if (sha1Hash != null)
+            {
+                SecureMemoryOperations.SecureClear(sha1Hash);
+            }
         }
     }
 
@@ -1146,12 +1155,13 @@ public sealed class PgpKeyGenerator
             memoryExponent,
             AES_256_KEY_SIZE);
 
+        byte[]? sha1Hash = null;
+        byte[]? plaintextWithHash = null;
         try
         {
             // Calculate SHA-1 hash of secret material for integrity (S2KUsage 254)
             // SHA-1 is required by RFC 4880 for S2KUsage 254 - we cannot use a different hash
 #pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP specification
-            byte[] sha1Hash;
 #if NETSTANDARD
             using (var sha1 = SHA1.Create())
             {
@@ -1163,7 +1173,7 @@ public sealed class PgpKeyGenerator
 #pragma warning restore CA5350
 
             // Plaintext for encryption: secret material + SHA-1 hash
-            byte[] plaintextWithHash = new byte[secretMaterial.Length + 20];
+            plaintextWithHash = new byte[secretMaterial.Length + 20];
             secretMaterial.CopyTo(plaintextWithHash.AsSpan());
             sha1Hash.CopyTo(plaintextWithHash.AsSpan(secretMaterial.Length));
 
@@ -1194,6 +1204,14 @@ public sealed class PgpKeyGenerator
         {
             // Clear sensitive data (caller is responsible for clearing passphraseBytes)
             SecureMemoryOperations.SecureClear(encryptionKey);
+            if (plaintextWithHash != null)
+            {
+                SecureMemoryOperations.SecureClear(plaintextWithHash);
+            }
+            if (sha1Hash != null)
+            {
+                SecureMemoryOperations.SecureClear(sha1Hash);
+            }
         }
     }
 
@@ -1206,22 +1224,31 @@ public sealed class PgpKeyGenerator
     private PgpSecretKeyRing EncryptSecretKeyRingWithBytes(PgpSecretKeyRing ring, byte[] passphraseBytes)
     {
         // Encrypt master key
-        var masterSecretMaterial = ring.MasterKey.SecretKeyMaterial.ToArray();
-        // Remove checksum (last 2 bytes) since Create*EncryptedSecretKeyFromBytes adds its own hash
-        var masterPlainMaterial = new byte[masterSecretMaterial.Length - 2];
-        Array.Copy(masterSecretMaterial, 0, masterPlainMaterial, 0, masterPlainMaterial.Length);
-        var encryptedMaster = EncryptSecretKey(ring.MasterKey.PublicKey, masterPlainMaterial, passphraseBytes);
+        var masterPlainMaterial = ExtractPlaintextSecretMaterial(ring.MasterKey);
+        PgpSecretKeyPacket encryptedMaster;
+        try
+        {
+            encryptedMaster = EncryptSecretKey(ring.MasterKey.PublicKey, masterPlainMaterial, passphraseBytes);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(masterPlainMaterial);
+        }
 
         // Encrypt subkeys
         var encryptedSubkeys = new List<PgpSecretKeyPacket>();
         foreach (var subkey in ring.Subkeys)
         {
-            var subkeySecretMaterial = subkey.SecretKeyMaterial.ToArray();
-            // Remove checksum (last 2 bytes) since Create*EncryptedSecretKeyFromBytes adds its own hash
-            var subkeyPlainMaterial = new byte[subkeySecretMaterial.Length - 2];
-            Array.Copy(subkeySecretMaterial, 0, subkeyPlainMaterial, 0, subkeyPlainMaterial.Length);
-            var encryptedSubkey = EncryptSecretKey(subkey.PublicKey, subkeyPlainMaterial, passphraseBytes);
-            encryptedSubkeys.Add(encryptedSubkey);
+            var subkeyPlainMaterial = ExtractPlaintextSecretMaterial(subkey);
+            try
+            {
+                var encryptedSubkey = EncryptSecretKey(subkey.PublicKey, subkeyPlainMaterial, passphraseBytes);
+                encryptedSubkeys.Add(encryptedSubkey);
+            }
+            finally
+            {
+                SecureMemoryOperations.SecureClear(subkeyPlainMaterial);
+            }
         }
 
         // Build new ring with encrypted keys
@@ -1231,6 +1258,23 @@ public sealed class PgpKeyGenerator
             userIds: ring.UserIds,
             userAttributes: ring.UserAttributes,
             signatures: ring.Signatures);
+    }
+
+    private static byte[] ExtractPlaintextSecretMaterial(PgpSecretKeyPacket secretKey)
+    {
+        // V6 unencrypted secret keys have NO trailing 2-byte checksum per RFC 9580.
+        if (secretKey.PublicKey.Version == 6)
+        {
+            return secretKey.SecretKeyMaterial.ToArray();
+        }
+
+        if (secretKey.SecretKeyMaterial.Length < 2)
+        {
+            throw new InvalidOperationException("Unencrypted V4 secret key material is too short to contain a 2-byte checksum.");
+        }
+
+        // Remove checksum (last 2 bytes) since Create*EncryptedSecretKeyFromBytes adds its own hash
+        return secretKey.SecretKeyMaterial.Slice(0, secretKey.SecretKeyMaterial.Length - 2).ToArray();
     }
 
     /// <summary>

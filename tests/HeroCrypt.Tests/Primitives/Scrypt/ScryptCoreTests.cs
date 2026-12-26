@@ -252,5 +252,33 @@ public class ScryptCoreTests
 
             Assert.Equal(expected, key);
         }
+
+        [Fact]
+        public void RFC7914_TestVector2()
+        {
+            var password = Encoding.UTF8.GetBytes("password");
+            var salt = Encoding.UTF8.GetBytes("NaCl");
+
+            // Vector 2 parameters: N=1024, r=8, p=16
+            var key = core.DeriveKey(password, salt, 1024, 8, 16, 64);
+
+            var expected = Convert.FromHexString("fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640");
+
+            Assert.Equal(expected, key);
+        }
+
+        [Fact]
+        public void RFC7914_TestVector3()
+        {
+            var password = Encoding.UTF8.GetBytes("pleaseletmein");
+            var salt = Encoding.UTF8.GetBytes("SodiumChloride");
+
+            // Vector 3 parameters: N=16384, r=8, p=1
+            var key = core.DeriveKey(password, salt, 16384, 8, 1, 64);
+
+            var expected = Convert.FromHexString("7023bdcb3afd7348461c06cd81fd38ebfda8fbba904f8e3ea9b543f6545da1f2d5432955613f0fcf62d49705242a9af9e61e85dc0d651e40dfcf017b45575887");
+
+            Assert.Equal(expected, key);
+        }
     }
 }

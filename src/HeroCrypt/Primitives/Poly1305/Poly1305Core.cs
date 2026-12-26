@@ -246,7 +246,7 @@ internal sealed class Poly1305Core
         h4 = (h4 & mask) | g4;
 
         // Pack 5x26-bit limbs into 4x32-bit words
-        h0 = h0 | (h1 << 26);
+        h0 |= h1 << 26;
         h1 = (h1 >> 6) | (h2 << 20);
         h2 = (h2 >> 12) | (h3 << 14);
         h3 = (h3 >> 18) | (h4 << 8);

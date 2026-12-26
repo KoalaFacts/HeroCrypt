@@ -68,6 +68,15 @@ REQUIRED_JOBS[".NET 11 GA compiler (linux-x64 original TFMs)"] = (
     "Retain .NET 11 GA compiler evidence",
 )
 
+REQUIRED_JOBS["netstandard2.0 memory-clear consumer (.NET 10 host)"] = (
+    "Checkout exact source",
+    "Setup .NET SDKs",
+    "Build the netstandard2.0 library with locked dependencies",
+    "Build .NET 10 consumer against the exact netstandard2.0 DLL",
+    "Cross-check digest, zeroization, and forced-collection regression",
+    "Retain raw assembly identity and per-call GC evidence",
+)
+
 
 def select_run(workflow, runs, commit, repository):
     if (workflow.get("path") != WORKFLOW_PATH or workflow.get("name") != WORKFLOW_NAME

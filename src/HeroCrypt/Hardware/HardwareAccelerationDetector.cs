@@ -1,5 +1,7 @@
 #if NET5_0_OR_GREATER
 using System.Runtime.Intrinsics.X86;
+using ArmAes = System.Runtime.Intrinsics.Arm.Aes;
+using ArmSha256 = System.Runtime.Intrinsics.Arm.Sha256;
 #endif
 using System.Runtime.InteropServices;
 
@@ -16,7 +18,7 @@ internal static class HardwareAccelerationDetector
 #if NET5_0_OR_GREATER
     public static bool IsAesNiAvailable => Aes.IsSupported;
 #else
-    public static bool IsAesNiAvailable => false; // Not detectable in .NET Standard 2.0
+    public static bool IsAesNiAvailable => false; // Not detectable in .NET Standard
 #endif
 
     /// <summary>
@@ -25,26 +27,25 @@ internal static class HardwareAccelerationDetector
 #if NET5_0_OR_GREATER
     public static bool IsAvx2Available => Avx2.IsSupported;
 #else
-    public static bool IsAvx2Available => false; // Not detectable in .NET Standard 2.0
+    public static bool IsAvx2Available => false; // Not detectable in .NET Standard
 #endif
 
     /// <summary>
     /// Checks if AVX-512 instructions are available
     /// </summary>
-#if NET5_0_OR_GREATER
+#if NET8_0_OR_GREATER
     public static bool IsAvx512Available => Avx512F.IsSupported;
 #else
-    public static bool IsAvx512Available => false; // Not detectable in .NET Standard 2.0
+    public static bool IsAvx512Available => false; // Not detectable prior to .NET 8
 #endif
 
     /// <summary>
     /// Checks if Intel RDRAND/RDSEED is available
     /// </summary>
 #if NET5_0_OR_GREATER
-    public static bool IsRdrandAvailable => X86Base.IsSupported &&
-                                           CheckRdrandSupport();
+    public static bool IsRdrandAvailable => CheckRdrandSupport();
 #else
-    public static bool IsRdrandAvailable => false; // Not detectable in .NET Standard 2.0
+    public static bool IsRdrandAvailable => false; // Not detectable in .NET Standard
 #endif
 
     /// <summary>
@@ -53,14 +54,13 @@ internal static class HardwareAccelerationDetector
 #if NET5_0_OR_GREATER
     public static bool IsShaExtensionsAvailable => CheckShaExtensionsSupport();
 #else
-    public static bool IsShaExtensionsAvailable => false; // Not detectable in .NET Standard 2.0
+    public static bool IsShaExtensionsAvailable => false; // Not detectable in .NET Standard
 #endif
 
     /// <summary>
     /// Checks if ARM crypto extensions are available
     /// </summary>
-    public static bool IsArmCryptoAvailable => RuntimeInformation.ProcessArchitecture == Architecture.Arm64 &&
-                                               CheckArmCryptoSupport();
+    public static bool IsArmCryptoAvailable => CheckArmCryptoSupport();
 
     /// <summary>
     /// Gets a summary of available hardware capabilities
@@ -84,46 +84,43 @@ internal static class HardwareAccelerationDetector
 
     private static bool CheckArmCryptoSupport()
     {
-        // This would need platform-specific implementation
-        // For now, we assume ARM64 has crypto extensions
-        return RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+#if NET5_0_OR_GREATER
+        return ArmAes.IsSupported && ArmSha256.IsSupported;
+#else
+        return false; // Not detectable in .NET Standard
+#endif
     }
 
 #if NET5_0_OR_GREATER
     private static bool CheckRdrandSupport()
     {
-        try
-        {
-            // Check for RDRAND instruction support in CPUID
-            // This is a simplified check - in production you'd want more thorough CPUID parsing
-            return X86Base.IsSupported;
-        }
-        catch (PlatformNotSupportedException)
+        if (!X86Base.IsSupported)
         {
             return false;
         }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
+
+        // CPUID leaf 1, ECX bit 30 indicates RDRAND support.
+        (_, _, int ecx, _) = X86Base.CpuId(1, 0);
+        return (ecx & (1 << 30)) != 0;
     }
 
     private static bool CheckShaExtensionsSupport()
     {
-        try
-        {
-            // Check for Intel SHA extensions support
-            // This is a simplified check - real implementation would check CPUID flags
-            return X86Base.IsSupported;
-        }
-        catch (PlatformNotSupportedException)
+        if (!X86Base.IsSupported)
         {
             return false;
         }
-        catch (NotSupportedException)
+
+        // Verify leaf 7 is supported before querying structured extended feature flags.
+        (int maxLeaf, _, _, _) = X86Base.CpuId(0, 0);
+        if (maxLeaf < 7)
         {
             return false;
         }
+
+        // CPUID leaf 7, subleaf 0, EBX bit 29 indicates Intel SHA extensions support.
+        (_, int ebx, _, _) = X86Base.CpuId(7, 0);
+        return (ebx & (1 << 29)) != 0;
     }
 #endif
 }

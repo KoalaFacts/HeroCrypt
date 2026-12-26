@@ -113,7 +113,7 @@ public sealed class DoubleRatchetSession : IDisposable
             ValidateSize(associatedData, nameof(associatedData));
             if (state.SendingChain == null) throw new InvalidOperationException("The responder must first authenticate an initiator message.");
             if (state.SendCount == uint.MaxValue) throw new InvalidOperationException("The sending chain counter is exhausted.");
-            var candidate = state.Clone();
+            var candidate = CreateStateCopyWithoutSkipped();
             byte[]? messageKey = null;
             byte[]? authenticatedData = null;
             var committed = false;
@@ -121,7 +121,7 @@ public sealed class DoubleRatchetSession : IDisposable
             {
                 messageKey = AdvanceChain(ref candidate.SendingChain);
                 var nonce = new byte[12];
-                using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(nonce);
+                SecureRandomNumberGenerator.Fill(nonce);
                 var header = DoubleRatchetMessage.CreateHeader(candidate.PublicKey, candidate.PreviousSendCount, candidate.SendCount, nonce);
                 authenticatedData = DoubleRatchetKdf.AssociatedData(context, associatedData, header);
                 var result = cipher.Encrypt(plaintext, messageKey, nonce, authenticatedData);
@@ -154,35 +154,50 @@ public sealed class DoubleRatchetSession : IDisposable
             ArgumentHelper.ThrowIfNull(message);
             ValidateSize(associatedData, nameof(associatedData));
             if (message.MessageNumber == uint.MaxValue) throw InvalidMessage();
-            var candidate = state.Clone();
+            var remoteKey = message.RatchetPublicKey;
+            var keyId = (BitConverter.ToString(remoteKey), message.MessageNumber);
+            if (state.Skipped.TryGetValue(keyId, out var skippedKey))
+            {
+                byte[]? skippedAd = null;
+                try
+                {
+                    skippedAd = DoubleRatchetKdf.AssociatedData(context, associatedData, message.Header);
+                    var plaintext = cipher.Decrypt(message.CiphertextSpan, skippedKey, message.NonceSpan, skippedAd);
+                    var skippedCandidate = CreateStateCopyWithoutSkipped();
+                    Commit(skippedCandidate, consumedSkippedKey: keyId);
+                    return plaintext;
+                }
+                catch (CryptographicException)
+                {
+                    throw InvalidMessage();
+                }
+                finally
+                {
+                    DoubleRatchetState.Clear(skippedAd);
+                }
+            }
+
+            // Stage only the small fixed-size state fields; never deep-clone the skipped-keys dictionary.
+            var candidate = CreateStateCopyWithoutSkipped();
+            List<((string PublicKey, uint Number) KeyId, byte[] Key)>? newlySkipped = null;
             byte[]? messageKey = null;
             byte[]? authenticatedData = null;
             var committed = false;
             try
             {
-                var remoteKey = message.RatchetPublicKey;
-                var keyId = (BitConverter.ToString(remoteKey), message.MessageNumber);
-                var isSkipped = candidate.Skipped.TryGetValue(keyId, out var skippedKey);
-                if (isSkipped)
+                if (candidate.RemoteKey == null || !candidate.RemoteKey.AsSpan().SequenceEqual(remoteKey))
                 {
-                    messageKey = skippedKey!;
+                    SkipKeys(candidate, message.PreviousChainLength, state.Skipped.Count, ref newlySkipped);
+                    Ratchet(candidate, remoteKey);
                 }
-                else
-                {
-                    if (candidate.RemoteKey == null || !candidate.RemoteKey.AsSpan().SequenceEqual(remoteKey))
-                    {
-                        SkipKeys(candidate, message.PreviousChainLength);
-                        Ratchet(candidate, remoteKey);
-                    }
-                    if (message.MessageNumber < candidate.ReceiveCount) throw InvalidMessage();
-                    SkipKeys(candidate, message.MessageNumber);
-                    messageKey = AdvanceChain(ref candidate.ReceivingChain);
-                }
+                if (message.MessageNumber < candidate.ReceiveCount) throw InvalidMessage();
+                SkipKeys(candidate, message.MessageNumber, state.Skipped.Count, ref newlySkipped);
+                messageKey = AdvanceChain(ref candidate.ReceivingChain);
                 authenticatedData = DoubleRatchetKdf.AssociatedData(context, associatedData, message.Header);
                 var plaintext = cipher.Decrypt(message.CiphertextSpan, messageKey, message.NonceSpan, authenticatedData);
-                if (isSkipped) candidate.Skipped.Remove(keyId);
-                else candidate.ReceiveCount++;
-                Commit(candidate);
+                candidate.ReceiveCount++;
+                Commit(candidate, newlySkipped: newlySkipped);
+                newlySkipped = null;
                 committed = true;
                 return plaintext;
             }
@@ -194,6 +209,10 @@ public sealed class DoubleRatchetSession : IDisposable
             {
                 DoubleRatchetState.Clear(messageKey);
                 DoubleRatchetState.Clear(authenticatedData);
+                if (newlySkipped != null)
+                {
+                    foreach (var entry in newlySkipped) DoubleRatchetState.Clear(entry.Key);
+                }
                 if (!committed) candidate.Dispose();
             }
         }
@@ -226,19 +245,22 @@ public sealed class DoubleRatchetSession : IDisposable
         AdvanceRoot(candidate, curve.ComputeSharedSecret(candidate.PrivateKey, remoteKey), policy, receiving: false);
     }
 
-    private void SkipKeys(DoubleRatchetState candidate, uint until)
+    private void SkipKeys(DoubleRatchetState candidate, uint until, int existingSkippedCount,
+        ref List<((string PublicKey, uint Number) KeyId, byte[] Key)>? newlySkipped)
     {
         if (until < candidate.ReceiveCount) throw InvalidMessage();
         var gap = (ulong)until - candidate.ReceiveCount;
-        if (gap > (ulong)maxSkippedKeys || gap + (ulong)candidate.Skipped.Count > (ulong)maxSkippedKeys)
+        var stagedCount = (ulong)(newlySkipped?.Count ?? 0);
+        if (gap > (ulong)maxSkippedKeys || gap + (ulong)existingSkippedCount + stagedCount > (ulong)maxSkippedKeys)
             throw InvalidMessage();
         if (gap == 0) return;
         if (candidate.ReceivingChain == null || candidate.RemoteKey == null) throw InvalidMessage();
+        newlySkipped ??= new List<((string PublicKey, uint Number) KeyId, byte[] Key)>((int)gap);
         var publicKeyId = BitConverter.ToString(candidate.RemoteKey);
         while (candidate.ReceiveCount < until)
         {
             var key = AdvanceChain(ref candidate.ReceivingChain);
-            candidate.Skipped.Add((publicKeyId, candidate.ReceiveCount), key);
+            newlySkipped.Add(((publicKeyId, candidate.ReceiveCount), key));
             candidate.ReceiveCount++;
         }
     }
@@ -276,9 +298,65 @@ public sealed class DoubleRatchetSession : IDisposable
         }
     }
 
-    private void Commit(DoubleRatchetState candidate)
+    private DoubleRatchetState CreateStateCopyWithoutSkipped()
+    {
+        var copy = new DoubleRatchetState();
+        try
+        {
+            copy.Root = state.Root.AsSpan().ToArray();
+            copy.PrivateKey = state.PrivateKey.AsSpan().ToArray();
+            copy.PublicKey = state.PublicKey.AsSpan().ToArray();
+            copy.RemoteKey = state.RemoteKey?.AsSpan().ToArray();
+            copy.SendingChain = state.SendingChain?.AsSpan().ToArray();
+            copy.ReceivingChain = state.ReceivingChain?.AsSpan().ToArray();
+            copy.SendCount = state.SendCount;
+            copy.ReceiveCount = state.ReceiveCount;
+            copy.PreviousSendCount = state.PreviousSendCount;
+            return copy;
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
+    }
+
+    private void Commit(
+        DoubleRatchetState candidate,
+        (string PublicKey, uint Number)? consumedSkippedKey = null,
+        List<((string PublicKey, uint Number) KeyId, byte[] Key)>? newlySkipped = null)
     {
         var old = state;
+        if (consumedSkippedKey.HasValue && old.Skipped.TryGetValue(consumedSkippedKey.Value, out var consumed))
+        {
+            old.Skipped.Remove(consumedSkippedKey.Value);
+            DoubleRatchetState.Clear(consumed);
+        }
+
+        if (old.Skipped.Count > 0)
+        {
+#if NET8_0_OR_GREATER
+            candidate.Skipped.EnsureCapacity(old.Skipped.Count + (newlySkipped?.Count ?? 0));
+#endif
+            // Transfer ownership of unconsumed skipped-key buffers without cloning their byte arrays.
+            foreach (var entry in old.Skipped)
+            {
+                candidate.Skipped.Add(entry.Key, entry.Value);
+            }
+            old.Skipped.Clear();
+        }
+
+        if (newlySkipped != null)
+        {
+#if NET8_0_OR_GREATER
+            candidate.Skipped.EnsureCapacity(candidate.Skipped.Count + newlySkipped.Count);
+#endif
+            foreach (var entry in newlySkipped)
+            {
+                candidate.Skipped.Add(entry.KeyId, entry.Key);
+            }
+        }
+
         state = candidate;
         old.Dispose();
     }

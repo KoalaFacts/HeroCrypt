@@ -139,8 +139,7 @@ public sealed class HkdfBuilder : IDisposable
         var hashLength = GetHashLength(hashAlgorithm);
         ClearSalt();
         salt = new byte[hashLength];
-        using var rng = RandomNumberGenerator.Create();
-        rng.GetBytes(salt);
+        SecureRandomNumberGenerator.Fill(salt);
         return this;
     }
 
@@ -299,6 +298,53 @@ public sealed class HkdfBuilder : IDisposable
     }
 
     /// <summary>
+    /// Derives a key using the configured parameters directly into a caller-provided buffer.
+    /// </summary>
+    /// <param name="destination">Destination buffer receiving the derived key material.</param>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">If input key material is not set.</exception>
+    /// <exception cref="ArgumentException">If <paramref name="destination"/> is empty or exceeds the maximum output length.</exception>
+    public void DeriveKey(Span<byte> destination)
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        ValidateState();
+
+        var core = new HkdfCore(securityPolicy);
+        core.DeriveKey(
+            ikm!,
+            salt ?? ReadOnlySpan<byte>.Empty,
+            info ?? ReadOnlySpan<byte>.Empty,
+            destination,
+            hashAlgorithm
+        );
+    }
+
+    /// <summary>
+    /// Attempts to derive a key using the configured output length directly into a caller-provided buffer.
+    /// </summary>
+    /// <param name="destination">Destination buffer receiving the derived key material.</param>
+    /// <param name="bytesWritten">When this method returns true, contains the number of bytes written.</param>
+    /// <returns>True if key derivation succeeded; false if <paramref name="destination"/> is smaller than the configured output length.</returns>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">If input key material is not set.</exception>
+    public bool TryDeriveKey(Span<byte> destination, out int bytesWritten)
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        ValidateState();
+
+        var core = new HkdfCore(securityPolicy);
+        return core.TryDeriveKey(
+            ikm!,
+            salt ?? ReadOnlySpan<byte>.Empty,
+            info ?? ReadOnlySpan<byte>.Empty,
+            destination,
+            outputLength,
+            hashAlgorithm,
+            out bytesWritten
+        );
+    }
+
+    /// <summary>
     /// Performs only the Extract phase of HKDF, returning the pseudorandom key.
     /// </summary>
     /// <returns>The pseudorandom key from the Extract phase.</returns>
@@ -317,6 +363,56 @@ public sealed class HkdfBuilder : IDisposable
             ikm,
             salt ?? ReadOnlySpan<byte>.Empty,
             hashAlgorithm
+        );
+    }
+
+    /// <summary>
+    /// Performs only the Extract phase of HKDF directly into a caller-provided buffer.
+    /// </summary>
+    /// <param name="destination">Destination buffer receiving the pseudorandom key.</param>
+    /// <returns>The number of bytes written to <paramref name="destination"/>.</returns>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">If input key material is not set.</exception>
+    public int Extract(Span<byte> destination)
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        if (ikm == null)
+        {
+            throw new InvalidOperationException("Input key material has not been set. Use WithInputKeyMaterial() first.");
+        }
+
+        var core = new HkdfCore(securityPolicy);
+        return core.Extract(
+            ikm,
+            salt ?? ReadOnlySpan<byte>.Empty,
+            destination,
+            hashAlgorithm
+        );
+    }
+
+    /// <summary>
+    /// Attempts to perform only the Extract phase of HKDF directly into a caller-provided buffer.
+    /// </summary>
+    /// <param name="destination">Destination buffer receiving the pseudorandom key.</param>
+    /// <param name="bytesWritten">When this method returns true, contains the number of bytes written.</param>
+    /// <returns>True if extraction succeeded; false if <paramref name="destination"/> is too small.</returns>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">If input key material is not set.</exception>
+    public bool TryExtract(Span<byte> destination, out int bytesWritten)
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        if (ikm == null)
+        {
+            throw new InvalidOperationException("Input key material has not been set. Use WithInputKeyMaterial() first.");
+        }
+
+        var core = new HkdfCore(securityPolicy);
+        return core.TryExtract(
+            ikm,
+            salt ?? ReadOnlySpan<byte>.Empty,
+            destination,
+            hashAlgorithm,
+            out bytesWritten
         );
     }
 
@@ -343,6 +439,58 @@ public sealed class HkdfBuilder : IDisposable
             info ?? ReadOnlySpan<byte>.Empty,
             outputLength,
             hashAlgorithm
+        );
+    }
+
+    /// <summary>
+    /// Performs only the Expand phase of HKDF directly into a caller-provided buffer.
+    /// </summary>
+    /// <param name="prk">Pseudorandom key from Extract phase.</param>
+    /// <param name="destination">Destination buffer receiving the derived key material.</param>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="ArgumentException">If <paramref name="prk"/> or <paramref name="destination"/> is empty.</exception>
+    public void Expand(ReadOnlySpan<byte> prk, Span<byte> destination)
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        if (prk.IsEmpty)
+        {
+            throw new ArgumentException("Pseudorandom key cannot be empty.", nameof(prk));
+        }
+
+        var core = new HkdfCore(securityPolicy);
+        core.Expand(
+            prk,
+            info ?? ReadOnlySpan<byte>.Empty,
+            destination,
+            hashAlgorithm
+        );
+    }
+
+    /// <summary>
+    /// Attempts to perform only the Expand phase of HKDF using the configured output length directly into a caller-provided buffer.
+    /// </summary>
+    /// <param name="prk">Pseudorandom key from Extract phase.</param>
+    /// <param name="destination">Destination buffer receiving the derived key material.</param>
+    /// <param name="bytesWritten">When this method returns true, contains the number of bytes written.</param>
+    /// <returns>True if expansion succeeded; false if <paramref name="destination"/> is smaller than the configured output length.</returns>
+    /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
+    /// <exception cref="ArgumentException">If <paramref name="prk"/> is empty.</exception>
+    public bool TryExpand(ReadOnlySpan<byte> prk, Span<byte> destination, out int bytesWritten)
+    {
+        ArgumentHelper.ThrowIfDisposed(disposed, this);
+        if (prk.IsEmpty)
+        {
+            throw new ArgumentException("Pseudorandom key cannot be empty.", nameof(prk));
+        }
+
+        var core = new HkdfCore(securityPolicy);
+        return core.TryExpand(
+            prk,
+            info ?? ReadOnlySpan<byte>.Empty,
+            destination,
+            outputLength,
+            hashAlgorithm,
+            out bytesWritten
         );
     }
 

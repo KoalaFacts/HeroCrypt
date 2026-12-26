@@ -51,46 +51,8 @@ public sealed class PgpAlgorithmIdAttribute : Attribute
 /// </summary>
 public static class ExtensionsToPgpAlgorithmId
 {
-    private static readonly Dictionary<HashingAlgorithm, byte> HashingToPgpId = [];
-    private static readonly Dictionary<byte, HashingAlgorithm> PgpIdToHashing = [];
-    private static readonly Dictionary<SymmetricCipherAlgorithm, byte> SymmetricToPgpId = [];
-    private static readonly Dictionary<byte, SymmetricCipherAlgorithm> PgpIdToSymmetric = [];
-    private static readonly Dictionary<SignatureAlgorithm, byte> SignatureToPgpId = [];
-    private static readonly Dictionary<byte, SignatureAlgorithm> PgpIdToSignature = [];
-    private static readonly Dictionary<CompressionAlgorithm, byte> CompressionToPgpId = [];
-    private static readonly Dictionary<byte, CompressionAlgorithm> PgpIdToCompression = [];
-    private static readonly Dictionary<AeadAlgorithm, byte> AeadToPgpId = [];
-    private static readonly Dictionary<byte, AeadAlgorithm> PgpIdToAead = [];
-
-    static ExtensionsToPgpAlgorithmId()
-    {
-        BuildLookupFor(typeof(HashingAlgorithm), HashingToPgpId, PgpIdToHashing);
-        BuildLookupFor(typeof(SymmetricCipherAlgorithm), SymmetricToPgpId, PgpIdToSymmetric);
-        BuildLookupFor(typeof(SignatureAlgorithm), SignatureToPgpId, PgpIdToSignature);
-        BuildLookupFor(typeof(CompressionAlgorithm), CompressionToPgpId, PgpIdToCompression);
-        BuildLookupFor(typeof(AeadAlgorithm), AeadToPgpId, PgpIdToAead);
-    }
-
-    private static void BuildLookupFor<T>(
-#if NET5_0_OR_GREATER
-        [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields)]
-#endif
-        Type enumType,
-        Dictionary<T, byte> enumToId,
-        Dictionary<byte, T> idToEnum) where T : struct, Enum
-    {
-        foreach (var field in enumType.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
-        {
-            if (field.GetCustomAttributes(typeof(PgpAlgorithmIdAttribute), false)
-                .FirstOrDefault() is PgpAlgorithmIdAttribute attr)
-            {
-                var value = (T)field.GetValue(null)!;
-                enumToId[value] = attr.Id;
-                idToEnum[attr.Id] = value;
-            }
-        }
-    }
-
+#pragma warning disable CS0618 // OpenPGP wire format requires mapping legacy/deprecated algorithm IDs
+#pragma warning disable IDE0010 // Unmapped algorithm values intentionally fall through to default
     /// <summary>
     /// Gets the OpenPGP algorithm ID for a hashing algorithm.
     /// </summary>
@@ -98,7 +60,7 @@ public static class ExtensionsToPgpAlgorithmId
     /// <returns>The PGP algorithm ID.</returns>
     /// <exception cref="ArgumentException">If the algorithm has no PGP ID.</exception>
     public static byte GetPgpId(this HashingAlgorithm algorithm)
-        => HashingToPgpId.TryGetValue(algorithm, out var id)
+        => TryGetPgpId(algorithm, out var id)
             ? id
             : throw new ArgumentException($"No PGP algorithm ID defined for {algorithm}", nameof(algorithm));
 
@@ -106,13 +68,27 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the OpenPGP algorithm ID for a hashing algorithm.
     /// </summary>
     public static bool TryGetPgpId(this HashingAlgorithm algorithm, out byte id)
-        => HashingToPgpId.TryGetValue(algorithm, out id);
+    {
+        switch (algorithm)
+        {
+            case HashingAlgorithm.Md5: id = 1; return true;
+            case HashingAlgorithm.Sha1: id = 2; return true;
+            case HashingAlgorithm.Ripemd160: id = 3; return true;
+            case HashingAlgorithm.Sha256: id = 8; return true;
+            case HashingAlgorithm.Sha384: id = 9; return true;
+            case HashingAlgorithm.Sha512: id = 10; return true;
+            case HashingAlgorithm.Sha224: id = 11; return true;
+            case HashingAlgorithm.Sha3_256: id = 12; return true;
+            case HashingAlgorithm.Sha3_512: id = 14; return true;
+            default: id = 0; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the hashing algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static HashingAlgorithm GetHashingAlgorithmByPgpId(byte pgpId)
-        => PgpIdToHashing.TryGetValue(pgpId, out var algo)
+        => TryGetHashingAlgorithmByPgpId(pgpId, out var algo)
             ? algo
             : throw new ArgumentException($"Unknown PGP hash algorithm ID: {pgpId}", nameof(pgpId));
 
@@ -120,13 +96,27 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the hashing algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static bool TryGetHashingAlgorithmByPgpId(byte pgpId, out HashingAlgorithm algorithm)
-        => PgpIdToHashing.TryGetValue(pgpId, out algorithm);
+    {
+        switch (pgpId)
+        {
+            case 1: algorithm = HashingAlgorithm.Md5; return true;
+            case 2: algorithm = HashingAlgorithm.Sha1; return true;
+            case 3: algorithm = HashingAlgorithm.Ripemd160; return true;
+            case 8: algorithm = HashingAlgorithm.Sha256; return true;
+            case 9: algorithm = HashingAlgorithm.Sha384; return true;
+            case 10: algorithm = HashingAlgorithm.Sha512; return true;
+            case 11: algorithm = HashingAlgorithm.Sha224; return true;
+            case 12: algorithm = HashingAlgorithm.Sha3_256; return true;
+            case 14: algorithm = HashingAlgorithm.Sha3_512; return true;
+            default: algorithm = default; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the OpenPGP algorithm ID for a symmetric cipher algorithm.
     /// </summary>
     public static byte GetPgpId(this SymmetricCipherAlgorithm algorithm)
-        => SymmetricToPgpId.TryGetValue(algorithm, out var id)
+        => TryGetPgpId(algorithm, out var id)
             ? id
             : throw new ArgumentException($"No PGP algorithm ID defined for {algorithm}", nameof(algorithm));
 
@@ -134,13 +124,30 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the OpenPGP algorithm ID for a symmetric cipher algorithm.
     /// </summary>
     public static bool TryGetPgpId(this SymmetricCipherAlgorithm algorithm, out byte id)
-        => SymmetricToPgpId.TryGetValue(algorithm, out id);
+    {
+        switch (algorithm)
+        {
+            case SymmetricCipherAlgorithm.Plaintext: id = 0; return true;
+            case SymmetricCipherAlgorithm.Idea: id = 1; return true;
+            case SymmetricCipherAlgorithm.TripleDes: id = 2; return true;
+            case SymmetricCipherAlgorithm.Cast5: id = 3; return true;
+            case SymmetricCipherAlgorithm.Blowfish: id = 4; return true;
+            case SymmetricCipherAlgorithm.Aes128: id = 7; return true;
+            case SymmetricCipherAlgorithm.Aes192: id = 8; return true;
+            case SymmetricCipherAlgorithm.Aes256: id = 9; return true;
+            case SymmetricCipherAlgorithm.Twofish: id = 10; return true;
+            case SymmetricCipherAlgorithm.Camellia128: id = 11; return true;
+            case SymmetricCipherAlgorithm.Camellia192: id = 12; return true;
+            case SymmetricCipherAlgorithm.Camellia256: id = 13; return true;
+            default: id = 0; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the symmetric cipher algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static SymmetricCipherAlgorithm GetSymmetricCipherAlgorithmByPgpId(byte pgpId)
-        => PgpIdToSymmetric.TryGetValue(pgpId, out var algo)
+        => TryGetSymmetricCipherAlgorithmByPgpId(pgpId, out var algo)
             ? algo
             : throw new ArgumentException($"Unknown PGP symmetric algorithm ID: {pgpId}", nameof(pgpId));
 
@@ -148,13 +155,30 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the symmetric cipher algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static bool TryGetSymmetricCipherAlgorithmByPgpId(byte pgpId, out SymmetricCipherAlgorithm algorithm)
-        => PgpIdToSymmetric.TryGetValue(pgpId, out algorithm);
+    {
+        switch (pgpId)
+        {
+            case 0: algorithm = SymmetricCipherAlgorithm.Plaintext; return true;
+            case 1: algorithm = SymmetricCipherAlgorithm.Idea; return true;
+            case 2: algorithm = SymmetricCipherAlgorithm.TripleDes; return true;
+            case 3: algorithm = SymmetricCipherAlgorithm.Cast5; return true;
+            case 4: algorithm = SymmetricCipherAlgorithm.Blowfish; return true;
+            case 7: algorithm = SymmetricCipherAlgorithm.Aes128; return true;
+            case 8: algorithm = SymmetricCipherAlgorithm.Aes192; return true;
+            case 9: algorithm = SymmetricCipherAlgorithm.Aes256; return true;
+            case 10: algorithm = SymmetricCipherAlgorithm.Twofish; return true;
+            case 11: algorithm = SymmetricCipherAlgorithm.Camellia128; return true;
+            case 12: algorithm = SymmetricCipherAlgorithm.Camellia192; return true;
+            case 13: algorithm = SymmetricCipherAlgorithm.Camellia256; return true;
+            default: algorithm = default; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the OpenPGP algorithm ID for a signature/public-key algorithm.
     /// </summary>
     public static byte GetPgpId(this SignatureAlgorithm algorithm)
-        => SignatureToPgpId.TryGetValue(algorithm, out var id)
+        => TryGetPgpId(algorithm, out var id)
             ? id
             : throw new ArgumentException($"No PGP algorithm ID defined for {algorithm}", nameof(algorithm));
 
@@ -162,27 +186,72 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the OpenPGP algorithm ID for a signature algorithm.
     /// </summary>
     public static bool TryGetPgpId(this SignatureAlgorithm algorithm, out byte id)
-        => SignatureToPgpId.TryGetValue(algorithm, out id);
+    {
+        switch (algorithm)
+        {
+            case SignatureAlgorithm.RsaSha256:
+            case SignatureAlgorithm.RsaSha384:
+            case SignatureAlgorithm.RsaSha512:
+            case SignatureAlgorithm.RsaPssSha256:
+            case SignatureAlgorithm.RsaPssSha384:
+            case SignatureAlgorithm.RsaPssSha512:
+                id = 1;
+                return true;
+            case SignatureAlgorithm.EcdsaP256Sha256:
+            case SignatureAlgorithm.EcdsaP384Sha384:
+            case SignatureAlgorithm.EcdsaP521Sha512:
+                id = 19;
+                return true;
+            case SignatureAlgorithm.Ed25519:
+                id = 27;
+                return true;
+            case SignatureAlgorithm.Ed448:
+                id = 28;
+                return true;
+            default:
+                id = 0;
+                return false;
+        }
+    }
 
     /// <summary>
     /// Gets the signature algorithm for an OpenPGP public-key algorithm ID.
     /// </summary>
+    /// <remarks>
+    /// OpenPGP public-key algorithm IDs 1 (RSA) and 19 (ECDSA) do not encode hash, padding, or curve size,
+    /// so this method returns the canonical default variant (<see cref="SignatureAlgorithm.RsaSha256"/>
+    /// and <see cref="SignatureAlgorithm.EcdsaP256Sha256"/>, respectively).
+    /// </remarks>
     public static SignatureAlgorithm GetSignatureAlgorithmByPgpId(byte pgpId)
-        => PgpIdToSignature.TryGetValue(pgpId, out var algo)
+        => TryGetSignatureAlgorithmByPgpId(pgpId, out var algo)
             ? algo
             : throw new ArgumentException($"Unknown PGP public-key algorithm ID: {pgpId}", nameof(pgpId));
 
     /// <summary>
     /// Tries to get the signature algorithm for an OpenPGP public-key algorithm ID.
     /// </summary>
+    /// <remarks>
+    /// OpenPGP public-key algorithm IDs 1 (RSA) and 19 (ECDSA) do not encode hash, padding, or curve size,
+    /// so this method returns the canonical default variant (<see cref="SignatureAlgorithm.RsaSha256"/>
+    /// and <see cref="SignatureAlgorithm.EcdsaP256Sha256"/>, respectively).
+    /// </remarks>
     public static bool TryGetSignatureAlgorithmByPgpId(byte pgpId, out SignatureAlgorithm algorithm)
-        => PgpIdToSignature.TryGetValue(pgpId, out algorithm);
+    {
+        switch (pgpId)
+        {
+            case 1: algorithm = SignatureAlgorithm.RsaSha256; return true;
+            case 19: algorithm = SignatureAlgorithm.EcdsaP256Sha256; return true;
+            case 27: algorithm = SignatureAlgorithm.Ed25519; return true;
+            case 28: algorithm = SignatureAlgorithm.Ed448; return true;
+            default: algorithm = default; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the OpenPGP algorithm ID for a compression algorithm.
     /// </summary>
     public static byte GetPgpId(this CompressionAlgorithm algorithm)
-        => CompressionToPgpId.TryGetValue(algorithm, out var id)
+        => TryGetPgpId(algorithm, out var id)
             ? id
             : throw new ArgumentException($"No PGP algorithm ID defined for {algorithm}", nameof(algorithm));
 
@@ -190,13 +259,22 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the OpenPGP algorithm ID for a compression algorithm.
     /// </summary>
     public static bool TryGetPgpId(this CompressionAlgorithm algorithm, out byte id)
-        => CompressionToPgpId.TryGetValue(algorithm, out id);
+    {
+        switch (algorithm)
+        {
+            case CompressionAlgorithm.Uncompressed: id = 0; return true;
+            case CompressionAlgorithm.Zip: id = 1; return true;
+            case CompressionAlgorithm.Zlib: id = 2; return true;
+            case CompressionAlgorithm.Bzip2: id = 3; return true;
+            default: id = 0; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the compression algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static CompressionAlgorithm GetCompressionAlgorithmByPgpId(byte pgpId)
-        => PgpIdToCompression.TryGetValue(pgpId, out var algo)
+        => TryGetCompressionAlgorithmByPgpId(pgpId, out var algo)
             ? algo
             : throw new ArgumentException($"Unknown PGP compression algorithm ID: {pgpId}", nameof(pgpId));
 
@@ -204,13 +282,22 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the compression algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static bool TryGetCompressionAlgorithmByPgpId(byte pgpId, out CompressionAlgorithm algorithm)
-        => PgpIdToCompression.TryGetValue(pgpId, out algorithm);
+    {
+        switch (pgpId)
+        {
+            case 0: algorithm = CompressionAlgorithm.Uncompressed; return true;
+            case 1: algorithm = CompressionAlgorithm.Zip; return true;
+            case 2: algorithm = CompressionAlgorithm.Zlib; return true;
+            case 3: algorithm = CompressionAlgorithm.Bzip2; return true;
+            default: algorithm = default; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the OpenPGP algorithm ID for an AEAD algorithm.
     /// </summary>
     public static byte GetPgpId(this AeadAlgorithm algorithm)
-        => AeadToPgpId.TryGetValue(algorithm, out var id)
+        => TryGetPgpId(algorithm, out var id)
             ? id
             : throw new ArgumentException($"No PGP algorithm ID defined for {algorithm}", nameof(algorithm));
 
@@ -218,13 +305,21 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the OpenPGP algorithm ID for an AEAD algorithm.
     /// </summary>
     public static bool TryGetPgpId(this AeadAlgorithm algorithm, out byte id)
-        => AeadToPgpId.TryGetValue(algorithm, out id);
+    {
+        switch (algorithm)
+        {
+            case AeadAlgorithm.Eax: id = 1; return true;
+            case AeadAlgorithm.Ocb: id = 2; return true;
+            case AeadAlgorithm.Gcm: id = 3; return true;
+            default: id = 0; return false;
+        }
+    }
 
     /// <summary>
     /// Gets the AEAD algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static AeadAlgorithm GetAeadAlgorithmByPgpId(byte pgpId)
-        => PgpIdToAead.TryGetValue(pgpId, out var algo)
+        => TryGetAeadAlgorithmByPgpId(pgpId, out var algo)
             ? algo
             : throw new ArgumentException($"Unknown PGP AEAD algorithm ID: {pgpId}", nameof(pgpId));
 
@@ -232,5 +327,15 @@ public static class ExtensionsToPgpAlgorithmId
     /// Tries to get the AEAD algorithm for an OpenPGP algorithm ID.
     /// </summary>
     public static bool TryGetAeadAlgorithmByPgpId(byte pgpId, out AeadAlgorithm algorithm)
-        => PgpIdToAead.TryGetValue(pgpId, out algorithm);
+    {
+        switch (pgpId)
+        {
+            case 1: algorithm = AeadAlgorithm.Eax; return true;
+            case 2: algorithm = AeadAlgorithm.Ocb; return true;
+            case 3: algorithm = AeadAlgorithm.Gcm; return true;
+            default: algorithm = default; return false;
+        }
+    }
+#pragma warning restore IDE0010
+#pragma warning restore CS0618
 }

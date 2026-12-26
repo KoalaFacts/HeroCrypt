@@ -69,6 +69,56 @@ public class HkdfCoreTests
         }
 
         [Fact]
+        public void DeriveKey_SpanAndTryOverloads_MatchAllocatingApi()
+        {
+            var ikm = Encoding.UTF8.GetBytes("input_key_material");
+            var salt = Encoding.UTF8.GetBytes("salt");
+            var info = Encoding.UTF8.GetBytes("info");
+            var core = new HkdfCore(SecurityPolicyOptions.Default);
+
+            var expectedPrk = core.Extract(ikm, salt, HashAlgorithmName.SHA256);
+            var expectedOkm = core.DeriveKey(ikm, salt, info, 42, HashAlgorithmName.SHA256);
+
+            Span<byte> prk = stackalloc byte[32];
+            Assert.False(core.TryExtract(ikm, salt, prk[..31], HashAlgorithmName.SHA256, out _));
+            Assert.True(core.TryExtract(ikm, salt, prk, HashAlgorithmName.SHA256, out var prkWritten));
+            Assert.Equal(32, prkWritten);
+            CryptoAssertions.AssertBytesEqual(expectedPrk, prk.ToArray());
+
+            Span<byte> okm = stackalloc byte[42];
+            Assert.False(core.TryExpand(prk, info, okm[..41], 42, HashAlgorithmName.SHA256, out _));
+            Assert.True(core.TryExpand(prk, info, okm, 42, HashAlgorithmName.SHA256, out var okmWritten));
+            Assert.Equal(42, okmWritten);
+            CryptoAssertions.AssertBytesEqual(expectedOkm, okm.ToArray());
+
+            Span<byte> derived = stackalloc byte[42];
+            Assert.False(core.TryDeriveKey(ikm, salt, info, derived[..10], 42, HashAlgorithmName.SHA256, out _));
+            Assert.True(core.TryDeriveKey(ikm, salt, info, derived, 42, HashAlgorithmName.SHA256, out var derivedWritten));
+            Assert.Equal(42, derivedWritten);
+            CryptoAssertions.AssertBytesEqual(expectedOkm, derived.ToArray());
+
+            using var builder = HkdfBuilder.Create()
+                .WithInputKeyMaterial(ikm)
+                .WithSalt(salt)
+                .WithInfo(info)
+                .WithOutputLength(42);
+            Span<byte> builderOkm = stackalloc byte[42];
+            Assert.True(builder.TryDeriveKey(builderOkm, out var bWritten));
+            Assert.Equal(42, bWritten);
+            CryptoAssertions.AssertBytesEqual(expectedOkm, builderOkm.ToArray());
+
+            Span<byte> builderPrk = stackalloc byte[32];
+            Assert.True(builder.TryExtract(builderPrk, out var bpWritten));
+            Assert.Equal(32, bpWritten);
+            CryptoAssertions.AssertBytesEqual(expectedPrk, builderPrk.ToArray());
+
+            Span<byte> builderExpand = stackalloc byte[42];
+            Assert.True(builder.TryExpand(builderPrk, builderExpand, out var beWritten));
+            Assert.Equal(42, beWritten);
+            CryptoAssertions.AssertBytesEqual(expectedOkm, builderExpand.ToArray());
+        }
+
+        [Fact]
         public void Extract_WithEmptySalt_ProducesCorrectPRK()
         {
             // Test that Extract works correctly when salt is empty

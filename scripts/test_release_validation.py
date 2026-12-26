@@ -326,7 +326,7 @@ class CiGateTests(unittest.TestCase):
         chosen = self.ci.select_run(self.workflow, [self.run], SHA, self.repository)
         self.assertEqual(chosen["run_attempt"], 2)
         self.ci.validate_jobs(chosen, self.jobs)
-        self.assertEqual(len(self.jobs), 22)
+        self.assertEqual(len(self.jobs), 23)
 
     def test_rc2_job_and_each_critical_step_are_required(self):
         import copy
@@ -381,6 +381,30 @@ class CiGateTests(unittest.TestCase):
                     next(s for s in changed["steps"] if s["name"] == step)["conclusion"] = state
                 with self.subTest(step=step, state=state), self.assertRaises(ValueError):
                     self.ci.validate_jobs(self.run, jobs + [changed])
+
+    def test_netstandard_clear_consumer_job_and_steps_are_required(self):
+        import copy
+        name = "netstandard2.0 memory-clear consumer (.NET 10 host)"
+        steps = (
+            "Checkout exact source",
+            "Setup .NET SDKs",
+            "Build the netstandard2.0 library with locked dependencies",
+            "Build .NET 10 consumer against the exact netstandard2.0 DLL",
+            "Cross-check digest, zeroization, and forced-collection regression",
+            "Retain raw assembly identity and per-call GC evidence",
+        )
+        self.assertIn(name, self.ci.REQUIRED_JOBS)
+        jobs = [job for job in self.jobs if job["name"] != name]
+        with self.assertRaises(ValueError):
+            self.ci.validate_jobs(self.run, jobs)
+        consumer = dict(self.jobs[0], name=name, steps=[
+            {"name": step, "status": "completed", "conclusion": "success"} for step in steps])
+        self.ci.validate_jobs(self.run, jobs + [consumer])
+        for step in steps:
+            changed = copy.deepcopy(consumer)
+            next(s for s in changed["steps"] if s["name"] == step)["conclusion"] = "failure"
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                self.ci.validate_jobs(self.run, jobs + [changed])
 
     def test_rejects_wrong_workflow_event_branch_sha_repository_and_incomplete_runs(self):
         import copy

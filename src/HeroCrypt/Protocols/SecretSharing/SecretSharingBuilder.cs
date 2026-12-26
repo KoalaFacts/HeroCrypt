@@ -1,6 +1,6 @@
 namespace HeroCrypt.Protocols.SecretSharing;
 
-#if !NETSTANDARD
+#if !NETSTANDARD2_0
 
 /// <summary>
 /// Fluent builder for Shamir's Secret Sharing operations.

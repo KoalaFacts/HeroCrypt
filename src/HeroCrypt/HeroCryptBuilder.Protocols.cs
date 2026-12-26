@@ -30,7 +30,9 @@ public static partial class HeroCryptBuilder
     /// </example>
     /// <returns>A new hybrid encryption builder.</returns>
     public static HybridEncryptionBuilder HybridEncryption() => new();
+#endif
 
+#if !NETSTANDARD2_0
     // ═══════════════════════════════════════════════════════════════════════════
     // HD Wallets (BIP32/BIP39)
     // ═══════════════════════════════════════════════════════════════════════════

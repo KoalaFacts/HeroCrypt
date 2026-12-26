@@ -50,6 +50,158 @@ internal sealed class EcdsaCore
     }
 
     /// <summary>
+    /// Generates an ECDSA key pair encoded as DER PKCS#8 private key and DER SPKI public key.
+    /// </summary>
+    /// <param name="curveSizeBits">The NIST curve size in bits (256, 384, or 521).</param>
+    /// <returns>The DER-encoded PKCS#8 private key and SPKI public key.</returns>
+    public static (byte[] Pkcs8PrivateKey, byte[] SpkiPublicKey) GenerateDerKeyPair(int curveSizeBits)
+    {
+        var curve = EccCurveSelector.GetECCurve(curveSizeBits);
+        using var ecdsa = ECDsa.Create(curve);
+#if NETSTANDARD
+        var parameters = ecdsa.ExportParameters(includePrivateParameters: true);
+        try
+        {
+            var pkcs8 = Asn1KeyCodec.EncodeEcdsaPkcs8PrivateKey(parameters, curveSizeBits);
+            var spki = Asn1KeyCodec.EncodeEcdsaSubjectPublicKeyInfo(parameters, curveSizeBits);
+            return (pkcs8, spki);
+        }
+        finally
+        {
+            Asn1KeyCodec.ClearEcParameters(ref parameters);
+        }
+#else
+        return (ecdsa.ExportPkcs8PrivateKey(), ecdsa.ExportSubjectPublicKeyInfo());
+#endif
+    }
+
+    /// <summary>
+    /// Signs data using a DER-encoded ECDSA private key (PKCS#8 or SEC1) and returns IEEE P1363 (r || s) bytes.
+    /// </summary>
+    /// <param name="data">The message bytes to sign.</param>
+    /// <param name="privateKeyDer">The DER-encoded PKCS#8 or SEC1 ECDSA private key.</param>
+    /// <param name="hashAlgorithm">The hash algorithm (SHA-256, SHA-384, or SHA-512).</param>
+    /// <param name="expectedCurveSizeBits">The expected NIST curve size in bits (256, 384, or 521).</param>
+    /// <returns>The IEEE P1363 signature (64, 96, or 132 bytes).</returns>
+    public static byte[] SignDer(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> privateKeyDer,
+        HashAlgorithmName hashAlgorithm,
+        int expectedCurveSizeBits)
+    {
+        ValidateHashAlgorithm(hashAlgorithm);
+        var expectedSignatureLength = Asn1KeyCodec.GetEcdsaSignatureLength(expectedCurveSizeBits);
+
+        if (privateKeyDer.IsEmpty)
+        {
+            throw new ArgumentException("ECDSA private key cannot be empty.", nameof(privateKeyDer));
+        }
+
+#if NETSTANDARD
+        var parameters = Asn1KeyCodec.DecodeEcdsaPrivateKey(privateKeyDer, expectedCurveSizeBits);
+        try
+        {
+            using var ecdsa = ECDsa.Create(parameters);
+            var signature = ecdsa.SignData(data.ToArray(), hashAlgorithm);
+            if (signature.Length != expectedSignatureLength)
+            {
+                throw new CryptographicException(
+                    $"Unexpected ECDSA signature length {signature.Length}; expected {expectedSignatureLength} bytes (IEEE P1363).");
+            }
+
+            return signature;
+        }
+        finally
+        {
+            Asn1KeyCodec.ClearEcParameters(ref parameters);
+        }
+#else
+        var format = Asn1KeyCodec.InspectEcdsaPrivateKey(privateKeyDer, expectedCurveSizeBits);
+        using var ecdsa = ECDsa.Create();
+        int bytesRead;
+        if (format == EcPrivateKeyFormat.Pkcs8)
+        {
+            ecdsa.ImportPkcs8PrivateKey(privateKeyDer, out bytesRead);
+        }
+        else
+        {
+            ecdsa.ImportECPrivateKey(privateKeyDer, out bytesRead);
+        }
+
+        if (bytesRead != privateKeyDer.Length)
+        {
+            throw new CryptographicException("ECDSA private key contains trailing bytes.");
+        }
+
+        if (ecdsa.KeySize != expectedCurveSizeBits)
+        {
+            throw new CryptographicException(
+                $"ECDSA key curve size mismatch: expected P-{expectedCurveSizeBits}, got {ecdsa.KeySize}-bit key.");
+        }
+
+        return ecdsa.SignData(data, hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+#endif
+    }
+
+    /// <summary>
+    /// Verifies an IEEE P1363 ECDSA signature using a DER-encoded SubjectPublicKeyInfo public key.
+    /// </summary>
+    /// <param name="data">The message bytes that were signed.</param>
+    /// <param name="signature">The IEEE P1363 (r || s) signature bytes.</param>
+    /// <param name="spkiPublicKey">The RFC 5280 DER SubjectPublicKeyInfo public key.</param>
+    /// <param name="hashAlgorithm">The hash algorithm (SHA-256, SHA-384, or SHA-512).</param>
+    /// <param name="expectedCurveSizeBits">The expected NIST curve size in bits (256, 384, or 521).</param>
+    /// <returns>True if the signature is valid; false if the signature is invalid or does not match.</returns>
+    public static bool VerifySpki(
+        ReadOnlySpan<byte> data,
+        ReadOnlySpan<byte> signature,
+        ReadOnlySpan<byte> spkiPublicKey,
+        HashAlgorithmName hashAlgorithm,
+        int expectedCurveSizeBits)
+    {
+        ValidateHashAlgorithm(hashAlgorithm);
+        var expectedSignatureLength = Asn1KeyCodec.GetEcdsaSignatureLength(expectedCurveSizeBits);
+
+        if (spkiPublicKey.IsEmpty)
+        {
+            throw new ArgumentException("ECDSA public key cannot be empty.", nameof(spkiPublicKey));
+        }
+
+#if NETSTANDARD
+        var parameters = Asn1KeyCodec.DecodeEcdsaSubjectPublicKeyInfo(spkiPublicKey, expectedCurveSizeBits);
+        using var ecdsa = ECDsa.Create(parameters);
+
+        if (signature.Length != expectedSignatureLength)
+        {
+            return false;
+        }
+
+        return ecdsa.VerifyData(data.ToArray(), signature.ToArray(), hashAlgorithm);
+#else
+        Asn1KeyCodec.ValidateEcdsaSubjectPublicKeyInfo(spkiPublicKey, expectedCurveSizeBits);
+        using var ecdsa = ECDsa.Create();
+        ecdsa.ImportSubjectPublicKeyInfo(spkiPublicKey, out var bytesRead);
+        if (bytesRead != spkiPublicKey.Length)
+        {
+            throw new CryptographicException("ECDSA SubjectPublicKeyInfo public key contains trailing bytes.");
+        }
+
+        if (ecdsa.KeySize != expectedCurveSizeBits)
+        {
+            throw new CryptographicException(
+                $"ECDSA key curve size mismatch: expected P-{expectedCurveSizeBits}, got {ecdsa.KeySize}-bit key.");
+        }
+
+        if (signature.Length != expectedSignatureLength)
+        {
+            return false;
+        }
+
+        return ecdsa.VerifyData(data, signature, hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+#endif
+    }
+
+    /// <summary>
     /// Signs a message hash using the ECDSA private key.
     /// </summary>
     /// <param name="hash">The hash of the message to sign.</param>
@@ -91,13 +243,18 @@ internal sealed class EcdsaCore
     /// <returns>True if the signature is valid, false otherwise.</returns>
     public bool VerifyHash(ReadOnlySpan<byte> hash, ReadOnlySpan<byte> signature, ECParameters parameters)
     {
+        using var ecdsa = ECDsa.Create(parameters);
+        if (signature.Length != GetSignatureSize(ecdsa.KeySize))
+        {
+            return false;
+        }
+
         try
         {
-            using var ecdsa = ECDsa.Create(parameters);
 #if NETSTANDARD
             return ecdsa.VerifyHash(hash.ToArray(), signature.ToArray());
 #else
-            return ecdsa.VerifyHash(hash.ToArray(), signature.ToArray(), DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return ecdsa.VerifyHash(hash, signature, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 #endif
         }
         catch (CryptographicException)
@@ -116,13 +273,18 @@ internal sealed class EcdsaCore
     /// <returns>True if the signature is valid, false otherwise.</returns>
     public bool VerifyData(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, ECParameters parameters, HashAlgorithmName hashAlgorithm)
     {
+        using var ecdsa = ECDsa.Create(parameters);
+        if (signature.Length != GetSignatureSize(ecdsa.KeySize))
+        {
+            return false;
+        }
+
         try
         {
-            using var ecdsa = ECDsa.Create(parameters);
 #if NETSTANDARD
             return ecdsa.VerifyData(data.ToArray(), signature.ToArray(), hashAlgorithm);
 #else
-            return ecdsa.VerifyData(data.ToArray(), signature.ToArray(), hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            return ecdsa.VerifyData(data, signature, hashAlgorithm, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 #endif
         }
         catch (CryptographicException)
@@ -273,6 +435,18 @@ internal sealed class EcdsaCore
         // Try to create an ECDsa instance to validate
         using var ecdsa = ECDsa.Create(parameters);
         // If we get here, parameters are valid
+    }
+
+    private static void ValidateHashAlgorithm(HashAlgorithmName hashAlgorithm)
+    {
+        if (hashAlgorithm != HashAlgorithmName.SHA256 &&
+            hashAlgorithm != HashAlgorithmName.SHA384 &&
+            hashAlgorithm != HashAlgorithmName.SHA512)
+        {
+            throw new ArgumentException(
+                $"Unsupported hash algorithm '{hashAlgorithm.Name}'. Supported algorithms are SHA256, SHA384, and SHA512.",
+                nameof(hashAlgorithm));
+        }
     }
 
     private void ValidateCurveSize(int curveSizeBits)

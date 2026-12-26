@@ -256,10 +256,116 @@ public class ArmorCoreTests
             var armored = Core.Encode(data, ArmorType.Message);
             var truncated = armored.Split("-----END")[0];
 
-            // Should still decode since we don't require the end marker strictly
-            // But we should validate this behavior
-            var result = Core.Decode(truncated);
-            Assert.NotNull(result.Data);
+            Assert.Throws<FormatException>(() => Core.Decode(truncated));
+        }
+
+        [Fact]
+        public void Decode_MismatchedEndMarker_ThrowsFormatException()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message)
+                .Replace("-----END PGP MESSAGE-----", "-----END PGP PUBLIC KEY BLOCK-----", StringComparison.Ordinal);
+
+            Assert.Throws<FormatException>(() => Core.Decode(armored));
+        }
+
+        [Fact]
+        public void Decode_MalformedEndMarker_ThrowsFormatException()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message)
+                .Replace("-----END PGP MESSAGE-----", "-----END PGP MESSAGE", StringComparison.Ordinal);
+
+            Assert.Throws<FormatException>(() => Core.Decode(armored));
+        }
+
+        [Fact]
+        public void Decode_DuplicateCrcLine_ThrowsFormatException()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message);
+            var lines = armored.Split(["\r\n", "\n"], StringSplitOptions.None).ToList();
+            var crcIndex = lines.FindIndex(l => l.StartsWith('='));
+            lines.Insert(crcIndex + 1, lines[crcIndex]);
+
+            Assert.Throws<FormatException>(() => Core.Decode(string.Join("\n", lines)));
+        }
+
+        [Theory]
+        [InlineData("=123")]
+        [InlineData("=AAAAAA")]
+        [InlineData("=!!!!")]
+        [InlineData("=AA==")]
+        public void Decode_MalformedCrcLine_ThrowsFormatException(string badCrcLine)
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message);
+            var lines = armored.Split(["\r\n", "\n"], StringSplitOptions.None).ToList();
+            var crcIndex = lines.FindIndex(l => l.StartsWith('='));
+            lines[crcIndex] = badCrcLine;
+
+            Assert.Throws<FormatException>(() => Core.Decode(string.Join("\n", lines)));
+        }
+
+        [Fact]
+        public void Decode_DataAfterCrcLine_ThrowsFormatException()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message);
+            var lines = armored.Split(["\r\n", "\n"], StringSplitOptions.None).ToList();
+            var crcIndex = lines.FindIndex(l => l.StartsWith('='));
+            lines.Insert(crcIndex + 1, "AAAA");
+
+            Assert.Throws<FormatException>(() => Core.Decode(string.Join("\n", lines)));
+        }
+
+        [Fact]
+        public void Decode_InvalidHeaderLine_ThrowsFormatException()
+        {
+            var invalidArmor = """
+                -----BEGIN PGP MESSAGE-----
+                NotAValidHeader
+
+                dGVzdA==
+                -----END PGP MESSAGE-----
+                """;
+
+            Assert.Throws<FormatException>(() => Core.Decode(invalidArmor));
+        }
+
+        [Fact]
+        public void Decode_MissingBlankLineSeparator_ThrowsFormatException()
+        {
+            var invalidArmor = """
+                -----BEGIN PGP MESSAGE-----
+                Version: HeroCrypt
+                dGVzdA==
+                -----END PGP MESSAGE-----
+                """;
+
+            Assert.Throws<FormatException>(() => Core.Decode(invalidArmor));
+        }
+
+        [Fact]
+        public void Decode_TrailingContentAfterEndMarker_ThrowsFormatException()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message) + "\nextra garbage";
+
+            Assert.Throws<FormatException>(() => Core.Decode(armored));
+        }
+
+        [Fact]
+        public void Decode_WithoutCrc_SucceedsForRfc9580V6Compatibility()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message);
+            var lines = armored.Split(["\r\n", "\n"], StringSplitOptions.None)
+                .Where(l => !l.StartsWith('='));
+
+            var result = Core.Decode(string.Join("\n", lines));
+
+            Assert.Equal(data, result.Data);
         }
 
         [Fact]
@@ -356,6 +462,33 @@ dGVzdA==
             var result = Core.VerifyChecksum(corruptedArmor);
 
             Assert.False(result);
+        }
+
+        [Fact]
+        public void VerifyChecksum_MissingCrc_ReturnsFalse()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message);
+            var lines = armored.Split(["\r\n", "\n"], StringSplitOptions.None)
+                .Where(l => !l.StartsWith('='));
+
+            Assert.False(Core.VerifyChecksum(string.Join("\n", lines)));
+        }
+
+        [Fact]
+        public void VerifyChecksum_MalformedArmor_ReturnsFalse()
+        {
+            Assert.False(Core.VerifyChecksum("not valid armor"));
+        }
+
+        [Fact]
+        public void VerifyChecksum_MismatchedEndMarker_ReturnsFalse()
+        {
+            var data = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var armored = Core.Encode(data, ArmorType.Message)
+                .Replace("-----END PGP MESSAGE-----", "-----END PGP SIGNATURE-----", StringComparison.Ordinal);
+
+            Assert.False(Core.VerifyChecksum(armored));
         }
     }
 

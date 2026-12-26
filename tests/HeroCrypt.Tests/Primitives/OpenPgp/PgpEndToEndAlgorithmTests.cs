@@ -1,6 +1,7 @@
 using System.Text;
 using HeroCrypt.Primitives.Armor;
 using HeroCrypt.Primitives.OpenPgp;
+using HeroCrypt.Security;
 
 namespace HeroCrypt.Tests.Primitives.OpenPgp;
 
@@ -100,7 +101,12 @@ SsrtSQmZUKpxuBROy+bZNheNgmN966vqnFBiM1vXikv5OVyprUV0EzzQ3Hnt
             var encryptionSubkey = secretKeyRing.Subkeys[0];
             Assert.True(encryptionSubkey.IsEncrypted);
 
-            var decryptedSubkey = encryptionSubkey.Decrypt(NightUserPassphrase);
+            // Legacy OpenPGP.js v4 fixture uses SHA-1 S2K; explicit TestingScope opts in.
+            PgpSecretKeyPacket decryptedSubkey;
+            using (SecurityPolicy.TestingScope())
+            {
+                decryptedSubkey = encryptionSubkey.Decrypt(NightUserPassphrase);
+            }
             Assert.False(decryptedSubkey.IsEncrypted);
 
             // Parse the encrypted message

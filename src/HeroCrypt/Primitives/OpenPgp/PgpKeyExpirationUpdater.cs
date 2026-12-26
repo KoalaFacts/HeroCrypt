@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using HeroCrypt.Primitives.Ed25519;
 using HeroCrypt.Primitives.Rsa;
+using HeroCrypt.Security;
 
 namespace HeroCrypt.Primitives.OpenPgp;
 
@@ -293,20 +294,39 @@ public sealed class PgpKeyExpirationUpdater : IDisposable
         var rsaParams = rsaCore.ToRsaParameters(rsaPrivateKey);
 
         using var rsa = RSA.Create();
-        rsa.ImportParameters(rsaParams);
+        try
+        {
+            rsa.ImportParameters(rsaParams);
 
-        var signature = rsa.SignHash(hash, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var signature = rsa.SignHash(hash, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
-        int mpiLen = Mpi.GetEncodedLength(signature);
-        var mpiBuffer = new byte[mpiLen];
-        Mpi.Write(signature, mpiBuffer);
-        return mpiBuffer;
+            int mpiLen = Mpi.GetEncodedLength(signature);
+            var mpiBuffer = new byte[mpiLen];
+            Mpi.Write(signature, mpiBuffer);
+            return mpiBuffer;
+        }
+        finally
+        {
+            if (rsaParams.D != null) SecureMemoryOperations.SecureClear(rsaParams.D);
+            if (rsaParams.P != null) SecureMemoryOperations.SecureClear(rsaParams.P);
+            if (rsaParams.Q != null) SecureMemoryOperations.SecureClear(rsaParams.Q);
+            if (rsaParams.DP != null) SecureMemoryOperations.SecureClear(rsaParams.DP);
+            if (rsaParams.DQ != null) SecureMemoryOperations.SecureClear(rsaParams.DQ);
+            if (rsaParams.InverseQ != null) SecureMemoryOperations.SecureClear(rsaParams.InverseQ);
+        }
     }
 
     private static byte[] CreateEd25519Signature(PgpSecretKeyPacket secretKey, byte[] hash)
     {
         var ed25519PrivateKey = secretKey.ReadEcSecretKey();
-        return new Ed25519Core().Sign(hash, ed25519PrivateKey);
+        try
+        {
+            return new Ed25519Core().Sign(hash, ed25519PrivateKey);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(ed25519PrivateKey);
+        }
     }
 
     private static byte[] GenerateSalt()
@@ -335,6 +355,7 @@ public sealed class PgpKeyExpirationUpdater : IDisposable
     {
         if (!disposed)
         {
+            secretKeyRing = null;
             disposed = true;
         }
     }

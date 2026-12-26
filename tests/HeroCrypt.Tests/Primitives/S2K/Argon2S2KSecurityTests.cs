@@ -81,7 +81,7 @@ public class Argon2S2KSecurityTests
         for (int exponent = 0; exponent <= byte.MaxValue; exponent++)
         {
             bool valid = exponent >= 3 && exponent <= 31 && (1L << exponent) >= 8L * lanes;
-            byte[] secretSpecifier = [4, 8, .. Salt, (byte)exponent, 1, lanes];
+            byte[] secretSpecifier = [4, .. Salt, 1, lanes, (byte)exponent];
             Assert.Equal(valid, PgpS2KSpecifier.TryRead(secretSpecifier, out _, out _, out _));
             if (valid)
             {

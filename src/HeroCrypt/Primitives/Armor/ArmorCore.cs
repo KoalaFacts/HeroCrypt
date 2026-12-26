@@ -95,6 +95,11 @@ internal sealed class ArmorCore
     /// <exception cref="FormatException">If the armor format is invalid.</exception>
     public ArmorDecodeResult Decode(string armoredText)
     {
+        return DecodeCore(armoredText, requireChecksum: false);
+    }
+
+    private ArmorDecodeResult DecodeCore(string armoredText, bool requireChecksum)
+    {
         ArgumentHelper.ThrowIfNull(armoredText);
 
         var lines = armoredText.Split(LineSeparators, StringSplitOptions.None);
@@ -124,28 +129,48 @@ internal sealed class ArmorCore
 
         // Parse optional headers
         var headers = new Dictionary<string, string>();
+        var foundBlankSeparator = false;
         while (lineIndex < lines.Length)
         {
             var line = lines[lineIndex].Trim();
             if (string.IsNullOrEmpty(line))
             {
+                foundBlankSeparator = true;
                 lineIndex++;
                 break;
             }
 
-            var colonIndex = line.IndexOf(':');
-            if (colonIndex > 0)
+            if (line.StartsWith(ARMOR_END, StringComparison.Ordinal))
             {
-                var key = line.Substring(0, colonIndex).Trim();
-                var value = line.Substring(colonIndex + 1).Trim();
-                headers[key] = value;
+                throw new FormatException("Missing blank line separator before armor end marker.");
             }
+
+            var colonIndex = line.IndexOf(':');
+            if (colonIndex <= 0)
+            {
+                throw new FormatException($"Invalid armor header line: {line}");
+            }
+
+            var key = line.Substring(0, colonIndex).Trim();
+            var value = line.Substring(colonIndex + 1).Trim();
+            if (string.IsNullOrEmpty(key))
+            {
+                throw new FormatException($"Invalid armor header line: {line}");
+            }
+
+            headers[key] = value;
             lineIndex++;
         }
 
-        // Parse Base64 data and CRC
+        if (!foundBlankSeparator)
+        {
+            throw new FormatException("Missing blank line separating armor headers from body.");
+        }
+
+        // Parse Base64 data and optional CRC24 (RFC 9580 Section 6.2 omits CRC24 for v6)
         var base64Builder = new StringBuilder();
         byte[]? crcBytes = null;
+        var foundEnd = false;
 
         while (lineIndex < lines.Length)
         {
@@ -154,20 +179,49 @@ internal sealed class ArmorCore
             // Check for tail line
             if (line.StartsWith(ARMOR_END, StringComparison.Ordinal))
             {
+                if (!line.EndsWith(ARMOR_SUFFIX, StringComparison.Ordinal))
+                {
+                    throw new FormatException($"Malformed armor end marker: {line}");
+                }
+
+                var endTypeName = line.Substring(ARMOR_END.Length, line.Length - ARMOR_END.Length - ARMOR_SUFFIX.Length);
+                if (!string.Equals(typeName, endTypeName, StringComparison.Ordinal))
+                {
+                    throw new FormatException($"Mismatched armor end marker: expected '{typeName}', found '{endTypeName}'.");
+                }
+
+                foundEnd = true;
+                lineIndex++;
                 break;
             }
 
-            // Check for CRC line
-            if (line.StartsWith('=') && line.Length == 5)
+            // Check for CRC line (must be exactly '=' + 4 Base64 chars decoding to 3 bytes, at most once)
+            if (line.StartsWith('='))
             {
+                if (crcBytes != null)
+                {
+                    throw new FormatException("Duplicate CRC24 line in armor.");
+                }
+
+                if (line.Length != 5)
+                {
+                    throw new FormatException($"Invalid CRC24 line: {line}");
+                }
+
                 try
                 {
                     crcBytes = Convert.FromBase64String(line.Substring(1));
                 }
                 catch (FormatException)
                 {
-                    throw new FormatException($"Invalid CRC line: {line}");
+                    throw new FormatException($"Invalid CRC24 line: {line}");
                 }
+
+                if (crcBytes.Length != 3)
+                {
+                    throw new FormatException($"Invalid CRC24 line: {line}");
+                }
+
                 lineIndex++;
                 continue;
             }
@@ -175,7 +229,27 @@ internal sealed class ArmorCore
             // Skip empty lines in data section
             if (!string.IsNullOrWhiteSpace(line))
             {
+                if (crcBytes != null)
+                {
+                    throw new FormatException("Unexpected data after CRC24 line in armor.");
+                }
+
                 base64Builder.Append(line);
+            }
+            lineIndex++;
+        }
+
+        if (!foundEnd)
+        {
+            throw new FormatException("Missing armor end marker.");
+        }
+
+        // Reject trailing non-whitespace content after the end marker
+        while (lineIndex < lines.Length)
+        {
+            if (!string.IsNullOrWhiteSpace(lines[lineIndex]))
+            {
+                throw new FormatException("Unexpected trailing data after armor end marker.");
             }
             lineIndex++;
         }
@@ -191,8 +265,15 @@ internal sealed class ArmorCore
             throw new FormatException("Invalid Base64 data in armor.", ex);
         }
 
-        // Verify CRC if present
-        if (crcBytes != null)
+        // Verify CRC24 if present (or required)
+        if (crcBytes == null)
+        {
+            if (requireChecksum)
+            {
+                throw new FormatException("Missing CRC24 checksum in armor.");
+            }
+        }
+        else
         {
             var crc24Core = new Crc24Core(policy);
             if (!crc24Core.Verify(crcBytes, data))
@@ -210,18 +291,18 @@ internal sealed class ArmorCore
     }
 
     /// <summary>
-    /// Verifies the CRC24 checksum of armored text without fully decoding.
+    /// Verifies that the armored text is well-formed and contains a valid CRC24 checksum.
     /// </summary>
     /// <param name="armoredText">The ASCII Armored text.</param>
-    /// <returns>True if the checksum is valid or not present, false if invalid.</returns>
+    /// <returns>True if the armor is valid and its CRC24 checksum matches; otherwise false.</returns>
     public bool VerifyChecksum(string armoredText)
     {
         try
         {
-            Decode(armoredText);
+            DecodeCore(armoredText, requireChecksum: true);
             return true;
         }
-        catch (FormatException ex) when (ex.Message.Contains("CRC24", StringComparison.Ordinal))
+        catch (FormatException)
         {
             return false;
         }

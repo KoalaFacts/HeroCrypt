@@ -587,15 +587,13 @@ public class PgpKeyPacketTests
         [Fact]
         public void TryRead_Argon2_InvalidMemoryExponent_ReturnsFalse()
         {
-            // Argon2 S2K: type(1) + hash(1) + salt(16) + memoryExponent(1) + passes(1) + parallelism(1) = 21 bytes
-            // Type 4 = Argon2
-            var data = new byte[21];
+            // RFC 9580 Section 3.7.1.4: type(1) + salt(16) + t(1) + p(1) + m(1) = 20 bytes
+            var data = new byte[20];
             data[0] = 4; // Argon2 type
-            data[1] = 8; // Hash algorithm
-            // salt is 16 bytes at indices 2-17
-            data[18] = 2; // Invalid memory exponent (< 3)
-            data[19] = 3; // Passes
-            data[20] = 4; // Parallelism
+            // salt is 16 bytes at indices 1-16
+            data[17] = 3; // Passes (t)
+            data[18] = 4; // Parallelism (p)
+            data[19] = 2; // Invalid memory exponent (m < 3)
 
             var success = PgpS2KSpecifier.TryRead(data, out _, out _, out var error);
 
@@ -606,12 +604,11 @@ public class PgpKeyPacketTests
         [Fact]
         public void TryRead_Argon2_InvalidPasses_ReturnsFalse()
         {
-            var data = new byte[21];
+            var data = new byte[20];
             data[0] = 4; // Argon2 type
-            data[1] = 8; // Hash algorithm
-            data[18] = 16; // Memory exponent
-            data[19] = 0; // Invalid passes (< 1)
-            data[20] = 4; // Parallelism
+            data[17] = 0; // Invalid passes (< 1)
+            data[18] = 4; // Parallelism
+            data[19] = 16; // Memory exponent
 
             var success = PgpS2KSpecifier.TryRead(data, out _, out _, out var error);
 
@@ -622,12 +619,11 @@ public class PgpKeyPacketTests
         [Fact]
         public void TryRead_Argon2_InvalidParallelism_ReturnsFalse()
         {
-            var data = new byte[21];
+            var data = new byte[20];
             data[0] = 4; // Argon2 type
-            data[1] = 8; // Hash algorithm
-            data[18] = 16; // Memory exponent
-            data[19] = 3; // Passes
-            data[20] = 0; // Invalid parallelism (< 1)
+            data[17] = 3; // Passes
+            data[18] = 0; // Invalid parallelism (< 1)
+            data[19] = 16; // Memory exponent
 
             var success = PgpS2KSpecifier.TryRead(data, out _, out _, out var error);
 
@@ -642,13 +638,21 @@ public class PgpKeyPacketTests
             var original = PgpS2KSpecifier.CreateArgon2(10, salt, passes: 5, parallelism: 8, memoryExponent: 20);
 
             var buffer = new byte[original.GetEncodedLength()];
-            original.Write(buffer);
+            Assert.Equal(20, buffer.Length);
+            int written = original.Write(buffer);
+            Assert.Equal(20, written);
+            Assert.Equal(4, buffer[0]);
+            Assert.Equal(salt, buffer.AsSpan(1, 16).ToArray());
+            Assert.Equal(5, buffer[17]);
+            Assert.Equal(8, buffer[18]);
+            Assert.Equal(20, buffer[19]);
 
-            var success = PgpS2KSpecifier.TryRead(buffer, out var decoded, out _, out _);
+            var success = PgpS2KSpecifier.TryRead(buffer, out var decoded, out int consumed, out _);
 
             Assert.True(success);
+            Assert.Equal(20, consumed);
             Assert.Equal(S2KType.Argon2, decoded.Type);
-            Assert.Equal(10, decoded.HashAlgorithm);
+            Assert.Equal(0, decoded.HashAlgorithm);
             Assert.Equal(salt, decoded.Salt.ToArray());
             Assert.NotNull(decoded.Argon2Params);
             Assert.Equal(5, decoded.Argon2Params.Value.Passes);

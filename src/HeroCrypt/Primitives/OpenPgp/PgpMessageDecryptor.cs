@@ -455,6 +455,7 @@ public sealed class PgpMessageDecryptor : IDisposable
     {
         error = null;
 
+        bool ownsDecryptedKey = false;
         if (secretKey.IsEncrypted)
         {
             if (string.IsNullOrEmpty(passphrase))
@@ -466,7 +467,8 @@ public sealed class PgpMessageDecryptor : IDisposable
             try
             {
                 // Decrypt the secret key using S2K key derivation
-                secretKey = secretKey.Decrypt(passphrase!, securityPolicy.S2KLimits);
+                secretKey = secretKey.Decrypt(passphrase!, securityPolicy);
+                ownsDecryptedKey = true;
             }
             catch (Exception ex) when (IsCandidateFailure(ex))
             {
@@ -532,6 +534,13 @@ public sealed class PgpMessageDecryptor : IDisposable
             error = AuthenticationFailure;
             return null;
         }
+        finally
+        {
+            if (ownsDecryptedKey)
+            {
+                secretKey.ClearSensitiveData();
+            }
+        }
     }
 
     private static byte[] DecryptSeipdV1(
@@ -573,7 +582,7 @@ public sealed class PgpMessageDecryptor : IDisposable
             int framingDifference = (decrypted[mdcStart] ^ 0xD3) | (decrypted[mdcStart + 1] ^ 0x14) |
                 (decrypted[blockSize - 2] ^ decrypted[blockSize]) |
                 (decrypted[blockSize - 1] ^ decrypted[blockSize + 1]);
-            if (!validMdc || framingDifference != 0)
+            if (!validMdc | (framingDifference != 0))
                 throw new CryptographicException(AuthenticationFailure);
 
             byte[] plaintext = new byte[mdcStart - blockSize - 2];

@@ -1,6 +1,8 @@
 using System.Text;
 using HeroCrypt.Primitives.Argon2;
 using HeroCrypt.Tests.Infrastructure;
+using Org.BouncyCastle.Crypto.Generators;
+using BcArgon2Parameters = Org.BouncyCastle.Crypto.Parameters.Argon2Parameters;
 
 namespace HeroCrypt.Tests.Primitives.Argon2;
 
@@ -275,6 +277,56 @@ public class Argon2CoreTests
                 secret: secret);
 
             CryptoAssertions.AssertBytesEqual(expected, result);
+        }
+
+        [Theory]
+        [InlineData(Argon2Type.Argon2d, 16, 1, 1)]
+        [InlineData(Argon2Type.Argon2i, 16, 1, 1)]
+        [InlineData(Argon2Type.Argon2id, 16, 1, 1)]
+        [InlineData(Argon2Type.Argon2d, 1024, 1, 1)]
+        [InlineData(Argon2Type.Argon2i, 1024, 1, 1)]
+        [InlineData(Argon2Type.Argon2id, 1024, 1, 1)]
+        [InlineData(Argon2Type.Argon2d, 1024, 2, 2)]
+        [InlineData(Argon2Type.Argon2i, 1024, 2, 2)]
+        [InlineData(Argon2Type.Argon2id, 1024, 2, 2)]
+        [InlineData(Argon2Type.Argon2d, 10, 1, 1)]
+        [InlineData(Argon2Type.Argon2i, 10, 1, 1)]
+        [InlineData(Argon2Type.Argon2id, 10, 1, 1)]
+        public void MatchesBouncyCastle_AcrossSegmentLengthsAndAddressBlockBoundaries(
+            Argon2Type type, int memorySize, int parallelism, int iterations)
+        {
+            var password = Encoding.UTF8.GetBytes("argon2-regression-password");
+            var salt = Encoding.UTF8.GetBytes("0123456789abcdef");
+
+            var bcType = type switch
+            {
+                Argon2Type.Argon2d => BcArgon2Parameters.Argon2d,
+                Argon2Type.Argon2i => BcArgon2Parameters.Argon2i,
+                Argon2Type.Argon2id => BcArgon2Parameters.Argon2id,
+                _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
+            };
+
+            var expected = new byte[32];
+            var generator = new Argon2BytesGenerator();
+            generator.Init(new BcArgon2Parameters.Builder(bcType)
+                .WithVersion(BcArgon2Parameters.Version13)
+                .WithSalt(salt)
+                .WithIterations(iterations)
+                .WithMemoryAsKB(memorySize)
+                .WithParallelism(parallelism)
+                .Build());
+            generator.GenerateBytes(password, expected);
+
+            var actual = core.Hash(
+                password: password,
+                salt: salt,
+                iterations: iterations,
+                memorySize: memorySize,
+                parallelism: parallelism,
+                hashLength: 32,
+                type: type);
+
+            CryptoAssertions.AssertBytesEqual(expected, actual);
         }
     }
 

@@ -355,8 +355,8 @@ internal sealed class ScryptCore
                 Salsa208(x, temp);
                 temp.AsSpan().CopyTo(x.AsSpan());
 
-                // Y[i] = X
-                var outputOffset = i < r ? i * 64 : (i - r) * 64 + r * 64;
+                // RFC 7914 Section 4: B' = (Y[0], Y[2], ..., Y[2r-2], Y[1], Y[3], ..., Y[2r-1])
+                var outputOffset = ((i & 1) == 0 ? i / 2 : r + i / 2) * 64;
                 x.AsSpan().CopyTo(output.Slice(outputOffset, 64));
             }
         }

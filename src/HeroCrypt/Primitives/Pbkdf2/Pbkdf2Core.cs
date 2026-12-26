@@ -1,4 +1,7 @@
 using System.Security.Cryptography;
+#if NETSTANDARD
+using HeroCrypt.Polyfills;
+#endif
 using HeroCrypt.Primitives.Common;
 using HeroCrypt.Security;
 
@@ -62,16 +65,129 @@ internal sealed class Pbkdf2Core
 #if !NETSTANDARD
         // Use .NET 8+ optimized implementation
         return Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, hashAlgorithm, outputLength);
-#else
-        // Use Rfc2898DeriveBytes for .NET Standard 2.0
-        // Note: netstandard2.0 constructor doesn't support HashAlgorithmName parameter,
-        // so we suppress the analyzer warning as we validate the hash algorithm separately
-#pragma warning disable CA5379 // Do not use weak key derivation function algorithm
-        using var pbkdf2 = new Rfc2898DeriveBytes(password.ToArray(), salt.ToArray(), iterations);
+#elif NETSTANDARD2_1_OR_GREATER
+        // Rfc2898DeriveBytes on netstandard2.1 enforces a minimum 8-byte salt.
+        // Fall back to RFC 2898 PBKDF2-HMAC for shorter salts (e.g., RFC 6070 / RFC 7914 vectors).
+        if (salt.Length < 8)
+        {
+            return DeriveKeyHmac(password, salt, iterations, outputLength, hashAlgorithm);
+        }
+
+        var passwordBytes = password.ToArray();
+        var saltBytes = salt.ToArray();
+        try
+        {
+#pragma warning disable CA5379 // Hash algorithm is validated by SecurityPolicy and passed explicitly
+            using var pbkdf2 = new Rfc2898DeriveBytes(passwordBytes, saltBytes, iterations, hashAlgorithm);
 #pragma warning restore CA5379
-        return pbkdf2.GetBytes(outputLength);
+            return pbkdf2.GetBytes(outputLength);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(passwordBytes);
+            SecureMemoryOperations.SecureClear(saltBytes);
+        }
+#else
+        // netstandard2.0 lacks the HashAlgorithmName overload on Rfc2898DeriveBytes
+        // (it always uses HMAC-SHA1). Implement RFC 2898 Section 5.2 directly.
+        return DeriveKeyHmac(password, salt, iterations, outputLength, hashAlgorithm);
 #endif
     }
+
+#if NETSTANDARD
+    private static byte[] DeriveKeyHmac(
+        ReadOnlySpan<byte> password,
+        ReadOnlySpan<byte> salt,
+        int iterations,
+        int outputLength,
+        HashAlgorithmName hashAlgorithm)
+    {
+        var passwordBytes = password.ToArray();
+        var hashLength = HashAlgorithmHelper.GetHashLength(hashAlgorithm);
+        var blockCount = (int)(((long)outputLength + hashLength - 1) / hashLength);
+        var result = new byte[outputLength];
+        var saltWithIndex = new byte[salt.Length + 4];
+        var t = new byte[hashLength];
+        byte[]? u = null;
+        byte[]? nextU = null;
+
+        salt.CopyTo(saltWithIndex);
+
+        try
+        {
+            using var hmac = HashAlgorithmHelper.CreateHmac(hashAlgorithm, passwordBytes);
+            var offset = 0;
+
+            for (uint block = 1; block <= (uint)blockCount; block++)
+            {
+                saltWithIndex[salt.Length] = (byte)(block >> 24);
+                saltWithIndex[salt.Length + 1] = (byte)(block >> 16);
+                saltWithIndex[salt.Length + 2] = (byte)(block >> 8);
+                saltWithIndex[salt.Length + 3] = (byte)block;
+
+#if NETSTANDARD2_1_OR_GREATER
+                u ??= new byte[hashLength];
+                nextU ??= new byte[hashLength];
+                if (!hmac.TryComputeHash(saltWithIndex, u, out _))
+                {
+                    throw new CryptographicException("Failed to compute HMAC for PBKDF2.");
+                }
+                Array.Copy(u, t, hashLength);
+
+                for (var iter = 1; iter < iterations; iter++)
+                {
+                    if (!hmac.TryComputeHash(u, nextU, out _))
+                    {
+                        throw new CryptographicException("Failed to compute HMAC for PBKDF2.");
+                    }
+                    for (var i = 0; i < hashLength; i++)
+                    {
+                        t[i] ^= nextU[i];
+                    }
+                    (u, nextU) = (nextU, u);
+                }
+#else
+                u = hmac.ComputeHash(saltWithIndex);
+                Array.Copy(u, t, hashLength);
+
+                for (var iter = 1; iter < iterations; iter++)
+                {
+                    nextU = hmac.ComputeHash(u);
+                    SecureMemoryOperations.SecureClear(u);
+                    u = nextU;
+                    nextU = null;
+                    for (var i = 0; i < hashLength; i++)
+                    {
+                        t[i] ^= u[i];
+                    }
+                }
+                SecureMemoryOperations.SecureClear(u);
+                u = null;
+#endif
+
+                var toCopy = Math.Min(hashLength, outputLength - offset);
+                Buffer.BlockCopy(t, 0, result, offset, toCopy);
+                offset += toCopy;
+            }
+
+            return result;
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(passwordBytes);
+            SecureMemoryOperations.SecureClear(saltWithIndex);
+            SecureMemoryOperations.SecureClear(t);
+            if (u != null)
+            {
+                SecureMemoryOperations.SecureClear(u);
+            }
+            if (nextU != null)
+            {
+                SecureMemoryOperations.SecureClear(nextU);
+            }
+        }
+    }
+#endif
 
     /// <summary>
     /// Derives a key from a password string using PBKDF2

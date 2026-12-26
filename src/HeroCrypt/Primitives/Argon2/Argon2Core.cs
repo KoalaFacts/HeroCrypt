@@ -100,10 +100,9 @@ internal sealed class Argon2Core
 
     private byte[] ComputeHash(Argon2Context context)
     {
-        // Calculate actual memory blocks - must be divisible by 4 * lanes
-        var blocksPerLane = context.Memory / context.Lanes;
-        var actualMemoryBlocks = blocksPerLane * context.Lanes;
-        var segmentLength = blocksPerLane / 4;
+        // RFC 9106 Section 3.1: q = m' / p where m' = 4 * p * floor(m / (4 * p))
+        var actualMemoryBlocks = context.ActualMemoryBlocks;
+        var segmentLength = context.SegmentLength;
 
         var memory = new Block[actualMemoryBlocks];
         for (var i = 0; i < memory.Length; i++)
@@ -159,7 +158,7 @@ internal sealed class Argon2Core
             SecureMemoryOperations.SecureClear(h0Input);
         }
 
-        var blocksPerLane = context.Memory / context.Lanes;
+        var blocksPerLane = context.BlocksPerLane;
 
         // Initialize first two blocks of each lane
         for (var lane = 0; lane < context.Lanes; lane++)
@@ -269,7 +268,7 @@ internal sealed class Argon2Core
         var dataIndependentAddressing = context.Type == Argon2Type.Argon2i ||
                                        (context.Type == Argon2Type.Argon2id && pass == 0 && slice < 2);
 
-        var blocksPerLane = context.Memory / context.Lanes;
+        var blocksPerLane = context.BlocksPerLane;
         var startingIndex = lane * blocksPerLane + slice * segmentLength;
         var currentIndex = startingIndex;
 
@@ -295,16 +294,11 @@ internal sealed class Argon2Core
             inputBlock = new Block();
             zeroBlock = new Block();
 
-            // Temp blocks for FillBlock reused across iterations
-            blockR = new Block();
-            blockZ = new Block();
-            permBuffer = new ulong[16];
-
             // Initialize input block for address generation
             inputBlock.Data[0] = (ulong)pass;
             inputBlock.Data[1] = (ulong)lane;
             inputBlock.Data[2] = (ulong)slice;
-            inputBlock.Data[3] = (ulong)context.Memory;
+            inputBlock.Data[3] = (ulong)context.ActualMemoryBlocks;
             inputBlock.Data[4] = (ulong)context.Iterations;
             inputBlock.Data[5] = (ulong)context.Type;
             inputBlock.Data[6] = 1; // Counter for address generation (starts at 1 per RFC)
@@ -333,12 +327,13 @@ internal sealed class Argon2Core
         {
             for (var i = currentIndex; i < endIndex; i++)
             {
+                var segmentIndex = i - startingIndex;
                 ulong pseudoRandom;
 
                 if (dataIndependentAddressing)
                 {
-                    var addressIndex = (i - currentIndex) % 128;
-                    if (addressIndex == 0 && i != currentIndex)
+                    var addressIndex = segmentIndex % 128;
+                    if (addressIndex == 0 && segmentIndex != 0)
                     {
                         // Generate new addresses when needed
                         GenerateAddresses(inputBlock!, zeroBlock!, addressBlock!, blockR, blockZ, permBuffer);
@@ -366,7 +361,6 @@ internal sealed class Argon2Core
                 }
 
                 // Calculate reference block index
-                var segmentIndex = i - startingIndex;
                 var refIndex = IndexAlpha(context, pass, lane, slice, segmentIndex, (uint)pseudoRandom, refLane == lane);
                 var refBlock = memory[refLane * blocksPerLane + refIndex];
 
@@ -402,8 +396,8 @@ internal sealed class Argon2Core
     {
         _ = lane;
 
-        var blocksPerLane = context.Memory / context.Lanes;
-        var segmentLength = blocksPerLane / 4;
+        var blocksPerLane = context.BlocksPerLane;
+        var segmentLength = context.SegmentLength;
 
         // Calculate reference area size W
         int referenceAreaSize;
@@ -611,7 +605,7 @@ internal sealed class Argon2Core
     private byte[] Finalize(Argon2Context context, Block[] memory)
     {
         var blake2bCore = new Blake2bCore(policy);
-        var blocksPerLane = context.Memory / context.Lanes;
+        var blocksPerLane = context.BlocksPerLane;
         var finalBlock = new Block();
 
         for (var lane = 0; lane < context.Lanes; lane++)
@@ -672,6 +666,15 @@ internal sealed class Argon2Core
         public int Lanes { get; init; }
         public int HashLength { get; init; }
         public Argon2Type Type { get; init; }
+
+        /// <summary>Gets the number of 1024-byte blocks per segment (floor(m / (4 * p))).</summary>
+        public int SegmentLength => Memory / (4 * Lanes);
+
+        /// <summary>Gets the number of 1024-byte blocks per lane (4 * SegmentLength).</summary>
+        public int BlocksPerLane => SegmentLength * 4;
+
+        /// <summary>Gets the actual memory block count rounded down to a multiple of 4 * p (m').</summary>
+        public int ActualMemoryBlocks => BlocksPerLane * Lanes;
     }
 
     /// <summary>

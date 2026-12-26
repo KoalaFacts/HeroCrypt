@@ -1,10 +1,9 @@
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.SecretSharing;
 
-#if !NETSTANDARD
+#if !NETSTANDARD2_0
 
 /// <summary>
 /// Shamir's Secret Sharing (SSS) implementation
@@ -105,10 +104,7 @@ public sealed class ShamirSecretSharing
                 // Generate random polynomial coefficients
                 // Coefficient[0] is the secret byte, others are random
                 coefficients[0] = secret[byteIndex];
-                using (var rng = RandomNumberGenerator.Create())
-                {
-                    rng.GetBytes(coefficients.AsSpan(1));
-                }
+                SecureRandomNumberGenerator.Fill(coefficients.AsSpan(1));
 
                 // Evaluate polynomial at each share index
                 for (var shareIndex = 0; shareIndex < shareCount; shareIndex++)

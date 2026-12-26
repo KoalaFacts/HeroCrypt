@@ -135,7 +135,7 @@ public static class ConstantTimeOperations
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
     public static byte ValidatePkcs1Padding(ReadOnlySpan<byte> paddedMessage, int expectedLength)
     {
-        if (paddedMessage.Length < 11) // Minimum padding length
+        if (paddedMessage.Length < 11 || expectedLength < 0) // Minimum padding length and non-negative expected length
         {
             return 0;
         }
@@ -151,7 +151,7 @@ public static class ConstantTimeOperations
         var isType2 = ConstantTimeEquals(blockType, 0x02);
         valid &= (byte)(isType1 | isType2);
 
-        // Find the 0x00 separator
+        // Find the 0x00 separator and validate padding bytes before it
         var separatorFound = (byte)0;
         var separatorIndex = 0;
 
@@ -159,6 +159,11 @@ public static class ConstantTimeOperations
         {
             var isSeparator = ConstantTimeEquals(paddedMessage[i], 0x00);
             var notFoundYet = (byte)(1 - separatorFound);
+            var isPaddingByte = (byte)(notFoundYet & (1 - isSeparator));
+
+            // For block type 0x01 (RFC 8017 §9.2), every padding byte before the separator must be 0xFF.
+            var invalidType1Byte = (byte)(isType1 & isPaddingByte & (1 - ConstantTimeEquals(paddedMessage[i], 0xFF)));
+            valid &= (byte)(1 - invalidType1Byte);
 
             separatorIndex = ConditionalSelect(isSeparator & notFoundYet, i, separatorIndex);
             separatorFound |= (byte)(isSeparator & notFoundYet);

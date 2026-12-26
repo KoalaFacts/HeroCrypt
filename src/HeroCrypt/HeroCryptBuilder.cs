@@ -1,3 +1,6 @@
+using HeroCrypt.Primitives.AesGcm;
+using HeroCrypt.Primitives.XEdDsa;
+
 namespace HeroCrypt;
 
 /// <summary>
@@ -81,4 +84,23 @@ namespace HeroCrypt;
 /// </remarks>
 public static partial class HeroCryptBuilder
 {
+    /// <summary>
+    /// Creates an AES-GCM AEAD cipher builder.
+    /// </summary>
+    /// <remarks>
+    /// AES-GCM is a widely deployed NIST-standardized AEAD cipher offering both
+    /// confidentiality and authentication with hardware acceleration on modern CPUs.
+    /// </remarks>
+    /// <returns>An AES-GCM builder instance.</returns>
+    public static AesGcmBuilder AesGcm() => AesGcmBuilder.Create();
+
+    /// <summary>
+    /// Creates an XEdDSA signature builder.
+    /// </summary>
+    /// <remarks>
+    /// XEdDSA enables signing and verification using X25519 Montgomery key pairs
+    /// with a normalized sign bit.
+    /// </remarks>
+    /// <returns>An XEdDSA builder instance.</returns>
+    public static XEdDsaBuilder XEdDsa() => XEdDsaBuilder.Create();
 }

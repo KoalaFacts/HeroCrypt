@@ -1,11 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
+using HeroCrypt.Polyfills;
 using HeroCrypt.Primitives.Pbkdf2;
 using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.HdWallet;
 
-#if !NETSTANDARD
+#if !NETSTANDARD2_0
 
 /// <summary>
 /// BIP39 Mnemonic Code implementation
@@ -105,7 +106,7 @@ public sealed class Bip39Mnemonic
         }
         finally
         {
-            Array.Clear(bits);
+            Array.Clear(bits, 0, bits.Length);
         }
     }
 
@@ -208,7 +209,7 @@ public sealed class Bip39Mnemonic
     /// <returns>Entropy bytes</returns>
     public byte[] MnemonicToEntropy(string mnemonic)
     {
-        ArgumentNullException.ThrowIfNull(mnemonic);
+        ArgumentHelper.ThrowIfNull(mnemonic);
         mnemonic = NormalizeMnemonic(mnemonic);
         var words = mnemonic.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
@@ -271,7 +272,7 @@ public sealed class Bip39Mnemonic
         }
         finally
         {
-            Array.Clear(bits);
+            Array.Clear(bits, 0, bits.Length);
             if (!succeeded && entropy != null) SecureMemoryOperations.SecureClear(entropy);
         }
     }

@@ -1,8 +1,9 @@
+using HeroCrypt.Polyfills;
 using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.HdWallet;
 
-#if !NETSTANDARD
+#if !NETSTANDARD2_0
 
 /// <summary>
 /// Result of HD wallet generation or derivation.
@@ -71,7 +72,11 @@ public sealed class HdWalletBuilder
     /// <returns>This builder for chaining.</returns>
     public HdWalletBuilder FromMnemonic(string mnemonic)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(mnemonic);
+        ArgumentHelper.ThrowIfNull(mnemonic);
+        if (string.IsNullOrWhiteSpace(mnemonic))
+        {
+            throw new ArgumentException("Mnemonic cannot be null or whitespace.", nameof(mnemonic));
+        }
         this.mnemonic = mnemonic;
         seed = null;
         return this;
@@ -84,7 +89,7 @@ public sealed class HdWalletBuilder
     /// <returns>This builder for chaining.</returns>
     public HdWalletBuilder FromSeed(byte[] seed)
     {
-        ArgumentNullException.ThrowIfNull(seed);
+        ArgumentHelper.ThrowIfNull(seed);
         this.seed = seed;
         mnemonic = null;
         return this;
@@ -108,7 +113,11 @@ public sealed class HdWalletBuilder
     /// <returns>This builder for chaining.</returns>
     public HdWalletBuilder WithPath(string path)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentHelper.ThrowIfNull(path);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException("Derivation path cannot be null or whitespace.", nameof(path));
+        }
         derivationPath = path;
         return this;
     }

@@ -3,13 +3,14 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using HeroCrypt.Polyfills;
 using HeroCrypt.Primitives.Ripemd160;
 using HeroCrypt.Primitives.Secp256k1;
 using HeroCrypt.Security;
 
 namespace HeroCrypt.Protocols.HdWallet;
 
-#if !NETSTANDARD
+#if !NETSTANDARD2_0
 
 /// <summary>
 /// BIP32 Hierarchical Deterministic Wallet implementation.
@@ -106,8 +107,8 @@ public sealed class Bip32HdWallet
         public ExtendedKey(byte[] key, byte[] chainCode, byte depth = 0,
             byte[]? parentFingerprint = null, uint childIndex = 0)
         {
-            ArgumentNullException.ThrowIfNull(key);
-            ArgumentNullException.ThrowIfNull(chainCode);
+            ArgumentHelper.ThrowIfNull(key);
+            ArgumentHelper.ThrowIfNull(chainCode);
             ValidateKeyMaterial(key);
             if (chainCode.Length != 32)
             {
@@ -202,7 +203,7 @@ public sealed class Bip32HdWallet
     /// derived scalar is invalid. For an invalid scalar, retry with the next index.</exception>
     public ExtendedKey DeriveChild(ExtendedKey parent, uint index)
     {
-        ArgumentNullException.ThrowIfNull(parent);
+        ArgumentHelper.ThrowIfNull(parent);
         ValidateKeyMaterial(parent.Key);
         ValidateMetadata(parent.Depth, parent.ParentFingerprint, parent.ChildIndex);
         policy.ValidateSignature("SECP256K1");
@@ -275,7 +276,7 @@ public sealed class Bip32HdWallet
     /// <returns>Derived key</returns>
     public ExtendedKey DerivePath(ExtendedKey masterKey, string path)
     {
-        ArgumentNullException.ThrowIfNull(masterKey);
+        ArgumentHelper.ThrowIfNull(masterKey);
         ValidateKeyMaterial(masterKey.Key);
         ValidateMetadata(masterKey.Depth, masterKey.ParentFingerprint, masterKey.ChildIndex);
         policy.ValidateSignature("SECP256K1");
@@ -384,7 +385,7 @@ public sealed class Bip32HdWallet
     /// </summary>
     public string FormatPath(uint[] indices)
     {
-        ArgumentNullException.ThrowIfNull(indices);
+        ArgumentHelper.ThrowIfNull(indices);
         if (indices.Length == 0)
         {
             return "m";

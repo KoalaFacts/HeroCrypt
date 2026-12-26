@@ -200,14 +200,14 @@ public class XWingTests
         // Disposal safety
         var disposedKp = core.GenerateKeyPair();
         disposedKp.Dispose();
-        Assert.Throws<ObjectDisposedException>(() => disposedKp.ExportPublicKey());
-        Assert.Throws<ObjectDisposedException>(() => disposedKp.ExportSeed());
-        Assert.Throws<ObjectDisposedException>(() => disposedKp.ExportPrivateKeyPem());
+        Assert.Throws<ObjectDisposedException>(disposedKp.ExportPublicKey);
+        Assert.Throws<ObjectDisposedException>(disposedKp.ExportSeed);
+        Assert.Throws<ObjectDisposedException>(disposedKp.ExportPrivateKeyPem);
         Assert.Throws<ObjectDisposedException>(() => disposedKp.Decapsulate(ct));
 
         var disposedBuilder = HeroCryptBuilder.XWing();
         disposedBuilder.Dispose();
-        Assert.Throws<ObjectDisposedException>(() => disposedBuilder.GenerateKeyPair());
+        Assert.Throws<ObjectDisposedException>(disposedBuilder.GenerateKeyPair);
     }
 }
 #endif

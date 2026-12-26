@@ -79,7 +79,7 @@ public class PqcHardeningTests
                 .WithSecurityLevel(MLDsaCore.SecurityLevel.MLDsa87)
                 .WithKeyPair(key44)
                 .WithData(data);
-            Assert.Throws<CryptographicException>(() => signBuilder.Sign());
+            Assert.Throws<CryptographicException>(signBuilder.Sign);
         }
 
         [Fact]
@@ -144,10 +144,10 @@ public class PqcHardeningTests
             keyPair.Dispose();
 
             Assert.Throws<ObjectDisposedException>(() => _ = keyPair.SecretKeyPem);
-            Assert.Throws<ObjectDisposedException>(() => keyPair.ExportSecretKeyPem());
-            Assert.Throws<ObjectDisposedException>(() => keyPair.ExportPkcs8PrivateKey());
-            Assert.Throws<ObjectDisposedException>(() => keyPair.ExportSubjectPublicKeyInfo());
-            Assert.Throws<ObjectDisposedException>(() => keyPair.ExportPublicKey());
+            Assert.Throws<ObjectDisposedException>(keyPair.ExportSecretKeyPem);
+            Assert.Throws<ObjectDisposedException>(keyPair.ExportPkcs8PrivateKey);
+            Assert.Throws<ObjectDisposedException>(keyPair.ExportSubjectPublicKeyInfo);
+            Assert.Throws<ObjectDisposedException>(keyPair.ExportPublicKey);
             Assert.Throws<ObjectDisposedException>(() => keyPair.Sign("data"u8.ToArray()));
 
             var builder = MLDsaBuilder.Create();
@@ -155,7 +155,7 @@ public class PqcHardeningTests
 
             Assert.Throws<ObjectDisposedException>(() => builder.WithSecurityLevel(MLDsaCore.SecurityLevel.MLDsa87));
             Assert.Throws<ObjectDisposedException>(() => builder.WithData("data"u8.ToArray()));
-            Assert.Throws<ObjectDisposedException>(() => builder.GenerateKeyPair());
+            Assert.Throws<ObjectDisposedException>(builder.GenerateKeyPair);
         }
 
         [Fact]
@@ -260,20 +260,20 @@ public class PqcHardeningTests
                 .WithSecurityLevel(MLKemCore.SecurityLevel.MLKem1024)
                 .WithPublicKey(key512.PublicKeyPem))
             {
-                Assert.Throws<CryptographicException>(() => mismatchBuilder.Encapsulate());
+                Assert.Throws<CryptographicException>(mismatchBuilder.Encapsulate);
             }
 
             var keyPair = core.GenerateKeyPair(MLKemCore.SecurityLevel.MLKem768);
             keyPair.Dispose();
             Assert.Throws<ObjectDisposedException>(() => _ = keyPair.SecretKeyPem);
-            Assert.Throws<ObjectDisposedException>(() => keyPair.ExportSecretKeyPem());
-            Assert.Throws<ObjectDisposedException>(() => keyPair.ExportEncapsulationKey());
+            Assert.Throws<ObjectDisposedException>(keyPair.ExportSecretKeyPem);
+            Assert.Throws<ObjectDisposedException>(keyPair.ExportEncapsulationKey);
             Assert.Throws<ObjectDisposedException>(() => keyPair.Decapsulate(new byte[keyPair.CiphertextSizeInBytes]));
 
             var builder = MLKemBuilder.Create();
             builder.Dispose();
             Assert.Throws<ObjectDisposedException>(() => builder.WithSecurityLevel(MLKemCore.SecurityLevel.MLKem512));
-            Assert.Throws<ObjectDisposedException>(() => builder.GenerateKeyPair());
+            Assert.Throws<ObjectDisposedException>(builder.GenerateKeyPair);
         }
 
         [Fact]

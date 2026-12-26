@@ -60,7 +60,7 @@ internal static class PqcPemHelper
         if (!actualLabel.SequenceEqual(expectedLabel.AsSpan()))
         {
             throw new ArgumentException(
-                $"Expected PEM label '{expectedLabel}', but found '{actualLabel.ToString()}'.",
+                $"Expected PEM label '{expectedLabel}', but found '{actualLabel}'.",
                 paramName);
         }
 

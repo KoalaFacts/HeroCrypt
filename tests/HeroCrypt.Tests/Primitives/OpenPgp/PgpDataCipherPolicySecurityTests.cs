@@ -104,6 +104,19 @@ public class PgpDataCipherPolicySecurityTests
         using var encryptor = PgpMessageEncryptor.Create().AddRecipient(Recipient.Value.Public);
         if (policyFirst) encryptor.WithSecurityPolicy(policy).WithSymmetricAlgorithm(cipher);
         else encryptor.WithSymmetricAlgorithm(cipher).WithSecurityPolicy(policy);
+        if (level == SecurityLevel.Strict && cipher is SymmetricCipherAlgorithm.Aes128 or SymmetricCipherAlgorithm.Aes192)
+        {
+            Assert.Throws<SecurityPolicyException>(() => encryptor.Encrypt(Plaintext));
+            using var standardEncryptor = PgpMessageEncryptor.Create()
+                .AddRecipient(Recipient.Value.Public)
+                .WithSecurityPolicy(SecurityPolicyOptions.Default)
+                .WithSymmetricAlgorithm(cipher);
+            var standardEncrypted = standardEncryptor.Encrypt(Plaintext);
+            using var strictDecryptor = ConfigureDecryptor("RSA", policy, policyFirst);
+            Assert.False(strictDecryptor.TryDecrypt(standardEncrypted.ToArray(), out var rejected, out _));
+            Assert.True(rejected.Data.IsEmpty);
+            return;
+        }
         var encrypted = encryptor.Encrypt(Plaintext);
         var packets = Packets(encrypted.ToArray());
         var pkesk = PgpPublicKeyEncryptedSessionKeyPacket.Read(Assert.Single(packets,

@@ -18,8 +18,10 @@ public enum SecurityLevel
     Standard = 1,
 
     /// <summary>
-    /// Strict level. Blocks deprecated and weak algorithms.
-    /// Same as Standard but with additional warnings for algorithms approaching deprecation.
+    /// Strict level. Enforces modern cryptographic defaults beyond <see cref="Standard"/>:
+    /// requires AEAD modes (blocks CBC/ECB/CFB/CTR and raw stream ciphers), requires 256-bit
+    /// symmetric security and 3072-bit+ RSA keys, blocks RSA PKCS#1 v1.5, RIPEMD-160, SHA-224,
+    /// Bcrypt, Argon2d, and prohibits deterministic non-SIV nonces.
     /// </summary>
     Strict = 2,
 

@@ -31,20 +31,16 @@ public readonly struct AesGcmEncryptionResult
 /// </remarks>
 internal sealed class AesGcmCore
 {
-#pragma warning disable IDE0052 // Remove unread private member - policy reserved for future security validation
-    private readonly SecurityPolicyOptions policy;
-#pragma warning restore IDE0052
-
+#if NETSTANDARD
     /// <summary>
     /// Initializes a new instance of the <see cref="AesGcmCore"/> class.
     /// </summary>
-    /// <param name="policy">The security policy to use. If null, uses <see cref="SecurityPolicy.CurrentPolicy"/>.</param>
+    /// <param name="policy">The security policy to use. Ignored on .NET Standard where AES-GCM is unsupported.</param>
     public AesGcmCore(SecurityPolicyOptions? policy = null)
     {
-        this.policy = policy ?? SecurityPolicy.CurrentPolicy;
+        _ = policy;
     }
 
-#if NETSTANDARD
     /// <summary>
     /// Encrypts plaintext using AES-GCM.
     /// </summary>
@@ -80,6 +76,19 @@ internal sealed class AesGcmCore
     private const int NONCE_SIZE = 12;
     private const int TAG_SIZE = 16;
     private static readonly int[] SupportedKeySizes = AesConstants.StandardKeySizes;
+
+    private SecurityPolicyOptions? Policy { get; }
+
+    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(Policy);
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AesGcmCore"/> class.
+    /// </summary>
+    /// <param name="policy">The security policy to use. If null, resolves <see cref="SecurityPolicy.CurrentPolicy"/> at operation time.</param>
+    public AesGcmCore(SecurityPolicyOptions? policy = null)
+    {
+        Policy = policy;
+    }
     /// <summary>
     /// Encrypts plaintext using AES-GCM.
     /// </summary>
@@ -96,6 +105,15 @@ internal sealed class AesGcmCore
         ReadOnlySpan<byte> associatedData = default,
         bool deterministicMode = false)
     {
+        var effectivePolicy = EffectivePolicy;
+        effectivePolicy.ValidateSymmetric("AES-GCM");
+
+        if (deterministicMode && !effectivePolicy.IsDeterministicNonSivAllowed)
+        {
+            throw new InvalidOperationException(
+                "AES-GCM deterministic mode is not permitted by the current security policy.");
+        }
+
         // Generate random nonce if not provided and not in deterministic mode
         byte[] nonceArray;
         if (nonce.IsEmpty)
@@ -118,6 +136,7 @@ internal sealed class AesGcmCore
         }
 
         ValidateParameters(key, nonceArray);
+        effectivePolicy.ValidateKeySize("AES-GCM", key.Length * 8);
 
         // Allocate ciphertext buffer
         var ciphertext = new byte[plaintext.Length + TAG_SIZE];
@@ -151,12 +170,16 @@ internal sealed class AesGcmCore
         ReadOnlySpan<byte> nonce,
         ReadOnlySpan<byte> associatedData = default)
     {
+        var effectivePolicy = EffectivePolicy;
+        effectivePolicy.ValidateSymmetric("AES-GCM");
+
         if (ciphertext.Length < TAG_SIZE)
         {
             throw new ArgumentException($"Ciphertext must be at least {TAG_SIZE} bytes, but was {ciphertext.Length} bytes", nameof(ciphertext));
         }
 
         ValidateParameters(key, nonce);
+        effectivePolicy.ValidateKeySize("AES-GCM", key.Length * 8);
 
         var plaintextLength = ciphertext.Length - TAG_SIZE;
         var plaintext = new byte[plaintextLength];

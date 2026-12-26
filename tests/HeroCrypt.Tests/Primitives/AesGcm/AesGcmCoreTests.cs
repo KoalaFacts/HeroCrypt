@@ -570,4 +570,70 @@ public class AesGcmCoreTests
             Assert.NotEqual(result1.Ciphertext, result2.Ciphertext);
         }
     }
+
+    /// <summary>
+    /// Security policy and builder safety regression tests for AES-GCM.
+    /// </summary>
+    [Trait("Category", TestCategories.SECURITY)]
+    [Trait("Category", TestCategories.FAST)]
+    public class PolicyAndSafetyTests
+    {
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Builder_EmptyNonce_RejectsBeforeReturningUnrecoverableCiphertext(int nonceMode)
+        {
+            using var builder = AesGcmBuilder.Create().WithKey(new byte[KEY_SIZE_256]);
+            if (nonceMode == 0)
+            {
+                byte[] emptyNonce = [];
+                builder.WithNonce(emptyNonce);
+            }
+            else
+            {
+                ReadOnlySpan<byte> emptyNonce = [];
+                builder.WithNonce(emptyNonce);
+            }
+
+            Assert.Throws<InvalidOperationException>(() => builder.Encrypt([1, 2, 3]));
+            Assert.Throws<InvalidOperationException>(() => builder.Decrypt(new byte[TAG_SIZE]));
+            Assert.Empty(builder.GetNonce());
+
+            builder.WithNonce(new byte[NONCE_SIZE]);
+            var ciphertext = builder.Encrypt([1, 2, 3]);
+            CryptoAssertions.AssertBytesEqual([1, 2, 3], builder.Decrypt(ciphertext));
+        }
+
+        [Fact]
+        public void Core_DeterministicMode_EnforcesAllowDeterministicNonSiv()
+        {
+            var key = new byte[KEY_SIZE_256];
+            Assert.Throws<InvalidOperationException>(() =>
+                new AesGcmCore().Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            Assert.Throws<InvalidOperationException>(() =>
+                new AesGcmCore(HeroCrypt.Security.SecurityPolicyOptions.Strict with { AllowDeterministicNonSiv = true })
+                    .Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            var result = new AesGcmCore(HeroCrypt.Security.SecurityPolicyOptions.Testing)
+                .Encrypt([1, 2, 3], key, deterministicMode: true);
+            Assert.Equal(new byte[NONCE_SIZE], result.Nonce);
+        }
+
+        [Fact]
+        public void Core_StrictPolicy_Rejects128BitKey_WhileComplianceAllowsIt()
+        {
+            var key128 = new byte[KEY_SIZE_128];
+            var nonce = new byte[NONCE_SIZE];
+
+            Assert.Throws<HeroCrypt.Security.SecurityPolicyException>(() =>
+                new AesGcmCore(HeroCrypt.Security.SecurityPolicyOptions.Strict).Encrypt([1, 2, 3], key128, nonce));
+
+            var encrypted = new AesGcmCore(HeroCrypt.Security.SecurityPolicyOptions.Compliance)
+                .Encrypt([1, 2, 3], key128, nonce);
+            var decrypted = new AesGcmCore(HeroCrypt.Security.SecurityPolicyOptions.Compliance)
+                .Decrypt(encrypted.Ciphertext, key128, nonce);
+            CryptoAssertions.AssertBytesEqual([1, 2, 3], decrypted);
+        }
+    }
 }

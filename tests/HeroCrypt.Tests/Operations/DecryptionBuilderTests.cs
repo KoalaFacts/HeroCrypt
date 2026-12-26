@@ -675,6 +675,43 @@ public class DecryptionBuilderTests
         }
 
         [Fact]
+        public void Decrypt_AesSivDeterministic_AllowsEmptyOrOmittedNonce()
+        {
+            var key = TestHelpers.RandomBytes(64);
+            var plaintext = "deterministic AES-SIV payload"u8.ToArray();
+
+#pragma warning disable CS0618
+            var result = HeroCryptBuilder.Encrypt()
+                .WithAesSiv()
+                .WithKey(key)
+                .WithDeterministicMode()
+                .Encrypt(plaintext);
+#pragma warning restore CS0618
+
+            Assert.Empty(result.Nonce);
+
+            var viaFromResult = HeroCryptBuilder.Decrypt()
+                .WithAesSiv()
+                .WithKey(key)
+                .FromEncryptionResult(result)
+                .Decrypt(result.Ciphertext);
+            Assert.Equal(plaintext, viaFromResult);
+
+            var viaEmptyNonce = HeroCryptBuilder.Decrypt()
+                .WithAesSiv()
+                .WithKey(key)
+                .WithNonce([])
+                .Decrypt(result.Ciphertext);
+            Assert.Equal(plaintext, viaEmptyNonce);
+
+            var viaOmittedNonce = HeroCryptBuilder.Decrypt()
+                .WithAesSiv()
+                .WithKey(key)
+                .Decrypt(result.Ciphertext);
+            Assert.Equal(plaintext, viaOmittedNonce);
+        }
+
+        [Fact]
         public void Decrypt_WithNullCiphertext_ThrowsArgumentException()
         {
             var key = TestHelpers.RandomBytes(32);

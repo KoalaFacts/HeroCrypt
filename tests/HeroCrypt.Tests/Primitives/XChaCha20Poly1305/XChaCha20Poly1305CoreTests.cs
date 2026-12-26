@@ -342,4 +342,86 @@ public class XChaCha20Poly1305CoreTests
             Assert.Equal(plaintext, core.Decrypt(result.Ciphertext, key, nonce, associatedData));
         }
     }
+
+    /// <summary>
+    /// Security policy and builder safety regression tests for XChaCha20-Poly1305.
+    /// </summary>
+    [Trait("Category", TestCategories.SECURITY)]
+    [Trait("Category", TestCategories.FAST)]
+    public class PolicyAndSafetyTests
+    {
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Builder_EmptyNonce_RejectsBeforeReturningUnrecoverableCiphertext(int nonceMode)
+        {
+            using var builder = XChaCha20Poly1305Builder.Create().WithKey(new byte[KEY_SIZE]);
+            if (nonceMode == 0)
+            {
+                byte[] emptyNonce = [];
+                builder.WithNonce(emptyNonce);
+            }
+            else
+            {
+                ReadOnlySpan<byte> emptyNonce = [];
+                builder.WithNonce(emptyNonce);
+            }
+
+            Assert.Throws<InvalidOperationException>(() => builder.Encrypt([1, 2, 3]));
+            Assert.Throws<InvalidOperationException>(() => builder.Decrypt(new byte[TAG_SIZE]));
+            Assert.Empty(builder.GetNonce());
+
+            builder.WithNonce(new byte[NONCE_SIZE]);
+            var ciphertext = builder.Encrypt([1, 2, 3]);
+            CryptoAssertions.AssertBytesEqual([1, 2, 3], builder.Decrypt(ciphertext));
+        }
+
+        [Fact]
+        public void Core_DeterministicMode_EnforcesAllowDeterministicNonSiv()
+        {
+            var key = new byte[KEY_SIZE];
+            Assert.Throws<InvalidOperationException>(() =>
+                new XChaCha20Poly1305Core().Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            Assert.Throws<InvalidOperationException>(() =>
+                new XChaCha20Poly1305Core(HeroCrypt.Security.SecurityPolicyOptions.Strict with { AllowDeterministicNonSiv = true })
+                    .Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            var result = new XChaCha20Poly1305Core(HeroCrypt.Security.SecurityPolicyOptions.Testing)
+                .Encrypt([1, 2, 3], key, deterministicMode: true);
+            Assert.Equal(new byte[NONCE_SIZE], result.Nonce);
+        }
+
+        [Fact]
+        public void Core_DecryptForgedTag_DoesNotAllocatePlaintextBuffer()
+        {
+            var core = new XChaCha20Poly1305Core();
+            var key = TestHelpers.RandomBytes(KEY_SIZE);
+            var nonce = TestHelpers.RandomBytes(NONCE_SIZE);
+            const int plaintextLength = 64 * 1024;
+            var plaintext = TestHelpers.RandomBytes(plaintextLength);
+            var encrypted = core.Encrypt(plaintext, key, nonce);
+            var forged = (byte[])encrypted.Ciphertext.Clone();
+            forged[^1] ^= 0xFF;
+
+            // Warm up JIT and static caches.
+            _ = core.Decrypt(encrypted.Ciphertext, key, nonce);
+            Assert.Throws<CryptographicException>(() => core.Decrypt(forged, key, nonce));
+
+            var beforeValid = GC.GetAllocatedBytesForCurrentThread();
+            _ = core.Decrypt(encrypted.Ciphertext, key, nonce);
+            var validAllocated = GC.GetAllocatedBytesForCurrentThread() - beforeValid;
+
+            var beforeForged = GC.GetAllocatedBytesForCurrentThread();
+            Assert.Throws<CryptographicException>(() => core.Decrypt(forged, key, nonce));
+            var forgedAllocated = GC.GetAllocatedBytesForCurrentThread() - beforeForged;
+
+            // Account for the thrown CryptographicException (~0.5-2 KiB) while still proving
+            // the 64 KiB plaintext buffer was not allocated before tag verification.
+            const int exceptionOverheadAllowance = 4096;
+            Assert.True(
+                forgedAllocated + plaintextLength - exceptionOverheadAllowance <= validAllocated,
+                $"Expected forged decrypt ({forgedAllocated} B) to avoid allocating the {plaintextLength} B plaintext buffer (valid: {validAllocated} B).");
+        }
+    }
 }

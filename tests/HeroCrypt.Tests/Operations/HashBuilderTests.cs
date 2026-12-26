@@ -399,11 +399,16 @@ public class HashBuilderTests
     public class ParameterValidation
     {
         [Fact]
-        public void ComputeHash_WithEmptyData_ThrowsArgumentException()
+        public void ComputeHash_WithEmptyData_ReturnsStandardDigest()
         {
-            // Act & Assert
-            Assert.Throws<ArgumentException>(() =>
-                HeroCryptBuilder.Hash().WithSha256().ComputeHash([]));
+            // Arrange - RFC / FIPS 180-4 SHA-256 of empty input
+            const string expectedHex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+            // Act
+            var hashHex = HeroCryptBuilder.Hash().WithSha256().ComputeHashToHex([]);
+
+            // Assert
+            Assert.Equal(expectedHex, hashHex);
         }
 
         [Fact]

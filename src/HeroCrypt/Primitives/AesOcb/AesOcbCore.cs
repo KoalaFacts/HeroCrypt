@@ -34,7 +34,10 @@ public readonly struct AesOcbEncryptionResult
 /// </remarks>
 internal sealed class AesOcbCore
 {
-    private readonly SecurityPolicyOptions policy;
+    private SecurityPolicyOptions? Policy { get; }
+
+    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(Policy);
+
     private const int BLOCK_SIZE = AesConstants.BlockSize;
     private const int MIN_NONCE_SIZE = 1;
     private const int MAX_NONCE_SIZE = 15;
@@ -45,10 +48,10 @@ internal sealed class AesOcbCore
     /// <summary>
     /// Initializes a AesOcbCore with the effective security policy.
     /// </summary>
-    /// <param name="policy">Optional policy; uses the current policy when omitted.</param>
+    /// <param name="policy">Optional policy; resolves the current policy at operation time when omitted.</param>
     public AesOcbCore(SecurityPolicyOptions? policy = null)
     {
-        this.policy = policy ?? SecurityPolicy.CurrentPolicy;
+        Policy = policy;
     }
 
     /// <summary>
@@ -67,6 +70,15 @@ internal sealed class AesOcbCore
         ReadOnlySpan<byte> associatedData = default,
         bool deterministicMode = false)
     {
+        var effectivePolicy = EffectivePolicy;
+        effectivePolicy.ValidateSymmetric("AES-OCB");
+
+        if (deterministicMode && !effectivePolicy.IsDeterministicNonSivAllowed)
+        {
+            throw new InvalidOperationException(
+                "AES-OCB deterministic mode is not permitted by the current security policy.");
+        }
+
         // Generate random nonce if not provided and not in deterministic mode
         byte[] nonceArray;
         if (nonce.IsEmpty)
@@ -89,6 +101,7 @@ internal sealed class AesOcbCore
         }
 
         ValidateParameters(key, nonceArray);
+        effectivePolicy.ValidateKeySize("AES-OCB", key.Length * 8);
 
         var ciphertext = new byte[plaintext.Length + TAG_SIZE];
         EncryptCore(ciphertext, plaintext, key, nonceArray, associatedData);
@@ -116,12 +129,16 @@ internal sealed class AesOcbCore
         ReadOnlySpan<byte> nonce,
         ReadOnlySpan<byte> associatedData = default)
     {
+        var effectivePolicy = EffectivePolicy;
+        effectivePolicy.ValidateSymmetric("AES-OCB");
+
         if (ciphertext.Length < TAG_SIZE)
         {
             throw new ArgumentException($"Ciphertext must be at least {TAG_SIZE} bytes, but was {ciphertext.Length} bytes", nameof(ciphertext));
         }
 
         ValidateParameters(key, nonce);
+        effectivePolicy.ValidateKeySize("AES-OCB", key.Length * 8);
 
         var plaintextLength = ciphertext.Length - TAG_SIZE;
         var plaintext = new byte[plaintextLength];

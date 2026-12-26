@@ -32,8 +32,11 @@ public readonly struct XChaCha20Poly1305EncryptionResult
 /// </summary>
 internal sealed class XChaCha20Poly1305Core
 {
-    private readonly SecurityPolicyOptions policy;
     private readonly ChaCha20Core chaCha20Core;
+
+    private SecurityPolicyOptions? Policy { get; }
+
+    private SecurityPolicyOptions EffectivePolicy => SecurityPolicy.GetEffective(Policy);
 
     private const int KEY_SIZE = 32;
     private const int NONCE_SIZE = 24;
@@ -44,11 +47,11 @@ internal sealed class XChaCha20Poly1305Core
     /// <summary>
     /// Initializes a XChaCha20Poly1305Core with the effective security policy.
     /// </summary>
-    /// <param name="policy">Optional policy; uses the current policy when omitted.</param>
+    /// <param name="policy">Optional policy; resolves the current policy at operation time when omitted.</param>
     public XChaCha20Poly1305Core(SecurityPolicyOptions? policy = null)
     {
-        this.policy = policy ?? SecurityPolicy.CurrentPolicy;
-        chaCha20Core = new ChaCha20Core(this.policy);
+        Policy = policy;
+        chaCha20Core = new ChaCha20Core(policy);
     }
 
     /// <summary>
@@ -67,7 +70,14 @@ internal sealed class XChaCha20Poly1305Core
         ReadOnlySpan<byte> associatedData = default,
         bool deterministicMode = false)
     {
-        policy.ValidateSymmetric("XCHACHA20-POLY1305");
+        var effectivePolicy = EffectivePolicy;
+        effectivePolicy.ValidateSymmetric("XCHACHA20-POLY1305");
+
+        if (deterministicMode && !effectivePolicy.IsDeterministicNonSivAllowed)
+        {
+            throw new InvalidOperationException(
+                "XChaCha20-Poly1305 deterministic mode is not permitted by the current security policy.");
+        }
 
         // Validate key
         if (key.Length != KEY_SIZE)
@@ -164,7 +174,7 @@ internal sealed class XChaCha20Poly1305Core
         ReadOnlySpan<byte> nonce,
         ReadOnlySpan<byte> associatedData = default)
     {
-        policy.ValidateSymmetric("XCHACHA20-POLY1305");
+        EffectivePolicy.ValidateSymmetric("XCHACHA20-POLY1305");
 
         if (key.Length != KEY_SIZE)
         {
@@ -186,7 +196,6 @@ internal sealed class XChaCha20Poly1305Core
         {
             DeriveKeyAndNonce(derivedKey, derivedNonce, key, nonce);
             var ciphertextLength = ciphertext.Length - TAG_SIZE;
-            var plaintext = new byte[ciphertextLength];
 
             var ciphertextWithoutTag = ciphertext[..ciphertextLength];
             var receivedTag = ciphertext.Slice(ciphertextLength, TAG_SIZE);
@@ -207,6 +216,9 @@ internal sealed class XChaCha20Poly1305Core
                     throw new CryptographicException("XChaCha20-Poly1305 decryption failed: authentication tag mismatch.");
                 }
 
+                // Allocate plaintext only after authenticating the untrusted ciphertext.
+                // A forged tag must not force a message-sized plaintext allocation.
+                var plaintext = new byte[ciphertextLength];
                 // Decrypt ciphertext using ChaCha20 with counter=1.
                 chaCha20Core.Transform(plaintext, ciphertextWithoutTag, derivedKey, derivedNonce, 1);
                 return plaintext;
@@ -318,7 +330,7 @@ internal sealed class XChaCha20Poly1305Core
     private void ComputeTag(Span<byte> tag, ReadOnlySpan<byte> associatedData,
         ReadOnlySpan<byte> ciphertext, ReadOnlySpan<byte> poly1305Key)
     {
-        var tagComputation = new Poly1305TagComputation(policy);
+        var tagComputation = new Poly1305TagComputation(EffectivePolicy);
         tagComputation.ComputeTag(tag, associatedData, ciphertext, poly1305Key);
     }
 }

@@ -413,4 +413,50 @@ public class AesOcbCoreTests
             CryptoAssertions.AssertBytesEqual(plaintext, decrypted);
         }
     }
+
+    /// <summary>
+    /// Security policy regression tests for AES-OCB.
+    /// </summary>
+    [Trait("Category", TestCategories.SECURITY)]
+    [Trait("Category", TestCategories.FAST)]
+    public class PolicyTests
+    {
+        [Fact]
+        public void Core_DeterministicMode_EnforcesAllowDeterministicNonSiv()
+        {
+            var key = new byte[KEY_SIZE_256];
+            Assert.Throws<InvalidOperationException>(() =>
+                new AesOcbCore().Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            Assert.Throws<InvalidOperationException>(() =>
+                new AesOcbCore(HeroCrypt.Security.SecurityPolicyOptions.Strict with { AllowDeterministicNonSiv = true })
+                    .Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            var result = new AesOcbCore(HeroCrypt.Security.SecurityPolicyOptions.Testing)
+                .Encrypt([1, 2, 3], key, deterministicMode: true);
+            Assert.Equal(new byte[DEFAULT_NONCE_SIZE], result.Nonce);
+        }
+
+        [Fact]
+        public void Core_CompliancePolicy_BlocksAesOcb()
+        {
+            var key = new byte[KEY_SIZE_256];
+            var nonce = new byte[DEFAULT_NONCE_SIZE];
+            var encrypted = new AesOcbCore().Encrypt([1, 2, 3], key, nonce);
+
+            Assert.Throws<HeroCrypt.Security.SecurityPolicyException>(() =>
+                new AesOcbCore(HeroCrypt.Security.SecurityPolicyOptions.Compliance).Encrypt([1, 2, 3], key, nonce));
+            Assert.Throws<HeroCrypt.Security.SecurityPolicyException>(() =>
+                new AesOcbCore(HeroCrypt.Security.SecurityPolicyOptions.Compliance).Decrypt(encrypted.Ciphertext, key, nonce));
+        }
+
+        [Fact]
+        public void Core_StrictPolicy_Rejects128BitKey()
+        {
+            var key128 = new byte[KEY_SIZE_128];
+            var nonce = new byte[DEFAULT_NONCE_SIZE];
+            Assert.Throws<HeroCrypt.Security.SecurityPolicyException>(() =>
+                new AesOcbCore(HeroCrypt.Security.SecurityPolicyOptions.Strict).Encrypt([1, 2, 3], key128, nonce));
+        }
+    }
 }

@@ -541,7 +541,14 @@ public sealed class DecryptionBuilder : IDisposable
                 or EncryptionAlgorithm.RsaOaepSha512
                 or EncryptionAlgorithm.RsaPkcs1v15;
 
-            if (!isRsaAlgorithm)
+            if (algorithm == EncryptionAlgorithm.AesSiv)
+            {
+                if (nonce != null)
+                {
+                    InputValidator.ValidateByteArray(nonce, nameof(nonce), allowEmpty: true);
+                }
+            }
+            else if (!isRsaAlgorithm)
             {
                 if (nonce == null)
                     throw new InvalidOperationException("Nonce must be set using WithNonce()");
@@ -562,7 +569,7 @@ public sealed class DecryptionBuilder : IDisposable
                 EncryptionAlgorithm.AesGcm => DecryptAesGcm(ciphertext, key, nonce!, aad),
                 EncryptionAlgorithm.AesCcm => DecryptAesCcm(ciphertext, key, nonce!, aad),
                 EncryptionAlgorithm.AesOcb => DecryptAesOcb(ciphertext, key, nonce!, aad),
-                EncryptionAlgorithm.AesSiv => DecryptAesSiv(ciphertext, key, nonce!, aad),
+                EncryptionAlgorithm.AesSiv => DecryptAesSiv(ciphertext, key, nonce ?? [], aad),
                 EncryptionAlgorithm.ChaCha20Poly1305 => DecryptChaCha20Poly1305(ciphertext, key, nonce!, aad),
                 EncryptionAlgorithm.XChaCha20Poly1305 => DecryptXChaCha20Poly1305(ciphertext, key, nonce!, aad),
                 EncryptionAlgorithm.RsaOaepSha256 => DecryptRsa(ciphertext, key, RSAEncryptionPadding.OaepSHA256),
@@ -740,19 +747,31 @@ public sealed class DecryptionBuilder : IDisposable
 
     private byte[] DecryptAesCcm(byte[] ciphertext, byte[] key, byte[] nonce, byte[] aad)
     {
-        var effectivePolicy = securityPolicy ?? SecurityPolicy.CurrentPolicy;
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+        effectivePolicy.ValidateSymmetric("AES-CCM");
+        if (key.Length is 16 or 24 or 32)
+        {
+            effectivePolicy.ValidateKeySize("AES-CCM", key.Length * 8);
+        }
+
         return new AesCcmCore(effectivePolicy).Decrypt(ciphertext, key, nonce, aad);
     }
 
     private byte[] DecryptAesOcb(byte[] ciphertext, byte[] key, byte[] nonce, byte[] aad)
     {
-        var effectivePolicy = securityPolicy ?? SecurityPolicy.CurrentPolicy;
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
         return new AesOcbCore(effectivePolicy).Decrypt(ciphertext, key, nonce, aad);
     }
 
     private byte[] DecryptAesSiv(byte[] ciphertext, byte[] key, byte[] nonce, byte[] aad)
     {
-        var effectivePolicy = securityPolicy ?? SecurityPolicy.CurrentPolicy;
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+        effectivePolicy.ValidateSymmetric("AES-SIV");
+        if (key.Length is 32 or 48 or 64)
+        {
+            effectivePolicy.ValidateKeySize("AES-SIV", key.Length * 4);
+        }
+
         return new AesSivCore(effectivePolicy).Decrypt(ciphertext, key, nonce, aad);
     }
 
@@ -803,10 +822,17 @@ public sealed class DecryptionBuilder : IDisposable
         throw new PlatformNotSupportedException("X25519 hybrid decryption is not supported on .NET Standard 2.0.");
     }
 #else
-    private static byte[] DecryptRsa(byte[] ciphertext, byte[] privateKeyBytes, RSAEncryptionPadding padding)
+    private byte[] DecryptRsa(byte[] ciphertext, byte[] privateKeyBytes, RSAEncryptionPadding padding)
     {
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+        if (padding == RSAEncryptionPadding.Pkcs1)
+        {
+            effectivePolicy.ValidateSymmetric("RSA-PKCS1V15");
+        }
+
         using var rsa = RSA.Create();
         rsa.ImportPkcs8PrivateKey(privateKeyBytes, out _);
+        effectivePolicy.ValidateKeySize("RSA", rsa.KeySize);
 
         return rsa.Decrypt(ciphertext, padding);
     }

@@ -692,14 +692,16 @@ public class SignatureBuilderTests
     public class ParameterValidation
     {
         [Fact]
-        public void Sign_WithEmptyData_ThrowsArgumentException()
+        public void Sign_WithEmptyData_Succeeds()
         {
             // Arrange
             var key = TestHelpers.RandomBytes(32);
 
-            // Act & Assert
-            Assert.Throws<ArgumentException>(() =>
-                HeroCryptBuilder.Sign().WithHmacSha256().WithPrivateKey(key).Sign([]));
+            // Act
+            var signature = HeroCryptBuilder.Sign().WithHmacSha256().WithPrivateKey(key).Sign([]);
+
+            // Assert
+            Assert.Equal(32, signature.Length);
         }
 
         [Fact]
@@ -711,15 +713,16 @@ public class SignatureBuilderTests
         }
 
         [Fact]
-        public void Verify_WithEmptyData_ThrowsArgumentException()
+        public void Verify_WithEmptyData_RoundTrips()
         {
             // Arrange
             var key = TestHelpers.RandomBytes(32);
-            var signature = TestHelpers.RandomBytes(32);
+            var signature = HeroCryptBuilder.Sign().WithHmacSha256().WithPrivateKey(key).Sign([]);
+            var badSignature = TestHelpers.TamperFirst(signature);
 
             // Act & Assert
-            Assert.Throws<ArgumentException>(() =>
-                HeroCryptBuilder.Verify().WithHmacSha256().WithPublicKey(key).WithSignature(signature).Verify([]));
+            Assert.True(HeroCryptBuilder.Verify().WithHmacSha256().WithPublicKey(key).WithSignature(signature).Verify([]));
+            Assert.False(HeroCryptBuilder.Verify().WithHmacSha256().WithPublicKey(key).WithSignature(badSignature).Verify([]));
         }
 
         [Fact]

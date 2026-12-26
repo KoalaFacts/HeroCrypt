@@ -23,10 +23,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void MLKem_AesGcm_FullWorkflow()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             // Scenario: Alice wants to send encrypted message to Bob using hybrid PQC encryption
 
@@ -82,10 +79,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void MultipleRecipients_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             // Scenario: Alice sends same message to 3 recipients using different shared secrets
             var message = "Confidential group message";
@@ -151,10 +145,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void DocumentSigning_MLDsa_FullWorkflow()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             // Scenario: Sign and verify a legal document with ML-DSA
 
@@ -208,10 +199,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void ChainOfTrust_MultipleSignatures()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             // Scenario: Multi-level approval with signature chain
             var document = "Budget proposal for Q1 2025";
@@ -272,10 +260,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void CodeSigning_SlhDsa_SmallSignature()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             // Scenario: Sign software release with conservative hash-based signature
 
@@ -323,10 +308,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void KeyRotation_GracefulTransition()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             // Scenario: Rotating signing keys while maintaining verification
             var message = "Important message during key rotation";
@@ -359,10 +341,9 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void KeyExport_Import_Roundtrip()
         {
-            if (!new MLKemCore().IsSupported() || !new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(
+                new MLKemCore().IsSupported() && new MLDsaCore().IsSupported(),
+                "Native ML-KEM and ML-DSA are required on this platform.");
 
             // ML-KEM key export/import
             using var originalKemKey = new MLKemCore().GenerateKeyPair(MLKemCore.SecurityLevel.MLKem768);
@@ -396,10 +377,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void HighVolume_BatchSigning_100_Signatures()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             // Scenario: High-volume signature generation (e.g., timestamping service)
             const int batchSize = 100;
@@ -434,10 +412,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public async Task ConcurrentOperations_ThreadSafetyAsync()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             // Scenario: Concurrent key generation and encapsulation
             const int threadCount = 10;
@@ -480,10 +455,9 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void AllParameterSets_Validate()
         {
-            if (!new MLKemCore().IsSupported() || !new MLDsaCore().IsSupported() || !new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(
+                new MLKemCore().IsSupported() && new MLDsaCore().IsSupported() && new SlhDsaCore().IsSupported(),
+                "Native ML-KEM, ML-DSA, and SLH-DSA are required on this platform.");
 
             // Validate all ML-KEM security levels
             var kemLevels = new[]
@@ -547,10 +521,9 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void SecureMessaging_EndToEnd()
         {
-            if (!new MLKemCore().IsSupported() || !new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(
+                new MLKemCore().IsSupported() && new MLDsaCore().IsSupported(),
+                "Native ML-KEM and ML-DSA are required on this platform.");
 
             // Scenario: Secure messaging app (Signal-like) using PQC
 
@@ -608,10 +581,7 @@ public class PostQuantumIntegrationTests
         [Fact]
         public void BlockchainTransaction_PQC_Signing()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             // Scenario: Quantum-resistant blockchain transaction
 

@@ -73,11 +73,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_MLKem512_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                // Skip test on platforms without PQC support
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             using var keyPair = new MLKemCore().GenerateKeyPair(MLKemCore.SecurityLevel.MLKem512);
 
@@ -92,10 +88,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_MLKem768_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             using var keyPair = new MLKemCore().GenerateKeyPair(MLKemCore.SecurityLevel.MLKem768);
 
@@ -106,10 +99,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_MLKem1024_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             using var keyPair = new MLKemCore().GenerateKeyPair(MLKemCore.SecurityLevel.MLKem1024);
 
@@ -120,10 +110,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void EncapsulateDecapsulate_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             using var keyPair = new MLKemCore().GenerateKeyPair(MLKemCore.SecurityLevel.MLKem768);
 
@@ -183,10 +170,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_MLDsa44_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = new MLDsaCore().GenerateKeyPair(MLDsaCore.SecurityLevel.MLDsa44);
 
@@ -199,10 +183,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_MLDsa65_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = new MLDsaCore().GenerateKeyPair(MLDsaCore.SecurityLevel.MLDsa65);
 
@@ -213,10 +194,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_MLDsa87_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = new MLDsaCore().GenerateKeyPair(MLDsaCore.SecurityLevel.MLDsa87);
 
@@ -227,10 +205,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void SignAndVerify_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = new MLDsaCore().GenerateKeyPair(MLDsaCore.SecurityLevel.MLDsa65);
 
@@ -255,10 +230,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void SignWithContext_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = new MLDsaCore().GenerateKeyPair(MLDsaCore.SecurityLevel.MLDsa65);
 
@@ -319,10 +291,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void IsSupported_ReturnsExpectedValue()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             Assert.True(new SlhDsaCore().IsSupported());
         }
@@ -330,10 +299,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_128s_Success()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             using var keyPair = new SlhDsaCore().GenerateKeyPair(SlhDsaCore.SecurityLevel.SlhDsa128s);
 
@@ -346,10 +312,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void GenerateKeyPair_AllLevels_Success()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             var levels = new[]
             {
@@ -372,10 +335,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void SignAndVerify_Success()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             using var keyPair = new SlhDsaCore().GenerateKeyPair(SlhDsaCore.SecurityLevel.SlhDsa128s);
 
@@ -430,10 +390,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void HybridEncryption_MLKemWithAesGcm()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             // Generate ML-KEM key pair
             using var keyPair = new MLKemCore().GenerateKeyPair(MLKemCore.SecurityLevel.MLKem768);
@@ -455,10 +412,9 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MultipleSignatureSchemes_DifferentSecurityLevels()
         {
-            if (!new MLDsaCore().IsSupported() || !new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(
+                new MLDsaCore().IsSupported() && new SlhDsaCore().IsSupported(),
+                "Native ML-DSA and SLH-DSA are required on this platform.");
 
             var data = Encoding.UTF8.GetBytes("Important document");
 
@@ -485,10 +441,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLKem_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             // Use unified builder
             using var keyPair = MLKemBuilder.Create()
@@ -517,10 +470,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLDsa_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             var message = "Test unified builder";
 
@@ -550,10 +500,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void SlhDsa_Success()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             var message = Encoding.UTF8.GetBytes("Unified builder SLH-DSA test");
 
@@ -581,10 +528,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void QuickAccess_MLKem_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             using var keyPair = MLKemBuilder.Create().GenerateKeyPair();
             Assert.NotNull(keyPair);
@@ -598,10 +542,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void QuickAccess_MLDsa_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = MLDsaBuilder.Create().GenerateKeyPair();
             Assert.NotNull(keyPair);
@@ -623,10 +564,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLKemBuilder_FluentAPI_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             // Generate key pair with builder
             using var keyPair = MLKemBuilder.Create()
@@ -655,10 +593,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLKemBuilder_EncapsulateWithoutPublicKey_Throws()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             var builder = MLKemBuilder.Create();
             Assert.Throws<InvalidOperationException>(builder.Encapsulate);
@@ -667,10 +602,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLDsaBuilder_FluentAPI_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             var message = "Test message for builder";
 
@@ -700,10 +632,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLDsaBuilder_Verify_FailsWithDifferentContext()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = MLDsaBuilder.Create().GenerateKeyPair();
             var data = Encoding.UTF8.GetBytes("contexted data");
@@ -726,10 +655,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void SlhDsaBuilder_FluentAPI_SmallVariant_Success()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             var message = Encoding.UTF8.GetBytes("Test message for SLH-DSA builder");
 
@@ -758,10 +684,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void SlhDsaBuilder_VerifyFailsWhenDataTampered()
         {
-            if (!new SlhDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new SlhDsaCore().IsSupported(), "Native SLH-DSA is unavailable on this platform.");
 
             using var keyPair = SlhDsaBuilder.Create()
                 .WithSmallVariant(128)
@@ -787,10 +710,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLKem_ShorthandAPI_Success()
         {
-            if (!new MLKemCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLKemCore().IsSupported(), "Native ML-KEM is unavailable on this platform.");
 
             using var keyPair = MLKemBuilder.Create().GenerateKeyPair();
             Assert.NotNull(keyPair);
@@ -804,10 +724,7 @@ public class PostQuantumNet10Tests
         [Fact]
         public void MLDsa_ShorthandAPI_Success()
         {
-            if (!new MLDsaCore().IsSupported())
-            {
-                return;
-            }
+            Assert.SkipUnless(new MLDsaCore().IsSupported(), "Native ML-DSA is unavailable on this platform.");
 
             using var keyPair = MLDsaBuilder.Create().GenerateKeyPair();
             Assert.NotNull(keyPair);

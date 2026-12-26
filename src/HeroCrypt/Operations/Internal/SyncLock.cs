@@ -1,8 +1,8 @@
 namespace HeroCrypt.Operations.Internal;
 
 /// <summary>
-/// Thread synchronization lock wrapper that uses System.Threading.Lock on .NET 9+
-/// and falls back to object-based locking on earlier frameworks.
+/// Thread synchronization lock wrapper that uses System.Threading.Lock on .NET 10+
+/// and falls back to object-based Monitor locking on .NET 9 and earlier frameworks.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -10,12 +10,12 @@ namespace HeroCrypt.Operations.Internal;
 /// </para>
 /// <list type="bullet">
 ///   <item>
-///     <term>.NET 9+</term>
-///     <description>Uses the new <c>System.Threading.Lock</c> type for improved performance</description>
+///     <term>.NET 10+</term>
+///     <description>Uses the <c>System.Threading.Lock</c> type for improved performance</description>
 ///   </item>
 ///   <item>
-///     <term>.NET 8 and earlier</term>
-///     <description>Uses traditional <c>Monitor.Enter/Exit</c> with object-based locking</description>
+///     <term>.NET 9 and earlier</term>
+///     <description>Uses traditional <c>Monitor.Enter/Exit</c> with object-based locking (avoids .NET 9.0.8 <c>Lock.Exit</c> <c>SynchronizationLockException</c>)</description>
 ///   </item>
 /// </list>
 /// <para>
@@ -37,7 +37,7 @@ namespace HeroCrypt.Operations.Internal;
 /// </remarks>
 internal sealed class SyncLock
 {
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
     private readonly Lock @lock = new();
 
     /// <summary>

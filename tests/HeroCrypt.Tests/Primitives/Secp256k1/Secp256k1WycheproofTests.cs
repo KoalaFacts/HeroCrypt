@@ -59,7 +59,21 @@ public class Secp256k1WycheproofTests
             }
             else
             {
-                Assert.True(core.Verify(hash, signature, key) == expected, $"Wycheproof case {caseId} failed.");
+                var s = Secp256k1Math.ReadScalar(signature.AsSpan(32, 32));
+                if (expected && s > Secp256k1Math.HalfOrder)
+                {
+                    // Secp256k1Core enforces low-S to prevent signature malleability.
+                    Assert.False(core.Verify(hash, signature, key), $"Wycheproof high-S case {caseId} was unexpectedly accepted.");
+
+                    // Normalizing s -> n - s must verify as valid, confirming curve math matches Wycheproof.
+                    var normalized = (byte[])signature.Clone();
+                    Secp256k1Math.EncodeScalar(Secp256k1Math.Order - s).CopyTo(normalized, 32);
+                    Assert.True(core.Verify(hash, normalized, key), $"Wycheproof normalized low-S case {caseId} failed.");
+                }
+                else
+                {
+                    Assert.True(core.Verify(hash, signature, key) == expected, $"Wycheproof case {caseId} failed.");
+                }
             }
         }
     }

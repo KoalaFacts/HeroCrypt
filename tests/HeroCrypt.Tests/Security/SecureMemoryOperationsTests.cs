@@ -57,4 +57,54 @@ public class SecureMemoryOperationsTests
         Assert.NotNull(observation);
         Assert.Equal(new byte[4], observation);
     }
+
+    [Fact]
+    public void SecureByteArray_AfterDispose_ThrowsObjectDisposedWithTypeName()
+    {
+        var secure = SecureMemoryOperations.CreateSecureCopy([1, 2, 3, 4]);
+        secure.Dispose();
+
+        var ex = Assert.Throws<ObjectDisposedException>(secure.ToArray);
+        Assert.Contains(nameof(SecureByteArray), ex.ObjectName);
+        Assert.DoesNotContain("System.String", ex.ObjectName);
+    }
+
+    [Fact]
+    public void SecureRandomNumberGenerator_AfterDispose_ThrowsObjectDisposedWithTypeName()
+    {
+        var rng = new SecureRandomNumberGenerator();
+        rng.Dispose();
+        rng.Dispose(); // Idempotent
+
+        var ex = Assert.Throws<ObjectDisposedException>(() => rng.GetBytes(new byte[16]));
+        Assert.Contains(nameof(SecureRandomNumberGenerator), ex.ObjectName);
+        Assert.DoesNotContain("System.String", ex.ObjectName);
+    }
+
+    [Fact]
+    public async Task SecureRandomNumberGenerator_ConcurrentGetBytesAndDispose_IsSafeAsync()
+    {
+        using var rng = new SecureRandomNumberGenerator();
+        using var cts = new CancellationTokenSource();
+        var worker = Task.Run(() =>
+        {
+            var buf = new byte[32];
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    rng.GetBytes(buf);
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+            }
+        }, TestContext.Current.CancellationToken);
+
+        await Task.Delay(20, TestContext.Current.CancellationToken);
+        rng.Dispose();
+        cts.Cancel();
+        await worker;
+    }
 }

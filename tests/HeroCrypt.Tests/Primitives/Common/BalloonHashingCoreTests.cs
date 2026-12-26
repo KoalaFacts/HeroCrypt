@@ -316,6 +316,37 @@ public class BalloonHashingCoreTests
             Assert.Throws<ArgumentException>(() =>
                 BalloonHashing.GetRecommendedParameters(6));
         }
+
+        [Fact]
+        public void Hash_InvalidDelta_ThrowsArgumentException()
+        {
+            Assert.Throws<ArgumentException>(() =>
+                BalloonHashing.Hash(TestPassword, TestSalt, delta: 0));
+            Assert.Throws<ArgumentException>(() =>
+                BalloonHashing.Hash(TestPassword, TestSalt, delta: BalloonHashing.MAX_DELTA + 1));
+        }
+
+        [Fact]
+        public void Hash_ExceedsResourceBounds_ThrowsArgumentException()
+        {
+            Assert.Throws<ArgumentException>(() =>
+                BalloonHashing.Hash(TestPassword, TestSalt, spaceCost: BalloonHashing.MAX_SPACE_COST + 1));
+            Assert.Throws<ArgumentException>(() =>
+                BalloonHashing.Hash(TestPassword, TestSalt, timeCost: BalloonHashing.MAX_TIME_COST + 1));
+            Assert.Throws<ArgumentException>(() =>
+                BalloonHashing.Hash(TestPassword, TestSalt, outputLength: BalloonHashing.MAX_OUTPUT_LENGTH + 1));
+        }
+
+        [Fact]
+        public void DefaultDelta_IsThreePerPaper()
+        {
+            Assert.Equal(3, BalloonHashing.DEFAULT_DELTA);
+            var defaultHash = BalloonHashing.Hash(TestPassword, TestSalt, spaceCost: 4, timeCost: 2);
+            var delta3Hash = BalloonHashing.Hash(TestPassword, TestSalt, spaceCost: 4, timeCost: 2, delta: 3);
+            var delta1Hash = BalloonHashing.Hash(TestPassword, TestSalt, spaceCost: 4, timeCost: 2, delta: 1);
+            Assert.Equal(delta3Hash, defaultHash);
+            Assert.NotEqual(delta1Hash, defaultHash);
+        }
     }
 
     /// <summary>

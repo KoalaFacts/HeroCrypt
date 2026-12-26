@@ -1,13 +1,17 @@
 namespace HeroCrypt.Security;
 
-#if !NET9_0_OR_GREATER
+#if !NET10_0_OR_GREATER
 /// <summary>
-/// Disposable wrapper around <see cref="Monitor"/> that mirrors .NET 9 lock scopes.
+/// Zero-allocation disposable wrapper around <see cref="Monitor"/> that mirrors .NET 10 lock scopes.
 /// </summary>
-internal sealed class LockReleaser : IDisposable
+internal readonly struct LockReleaser : IDisposable
 {
     private readonly object target;
 
+    /// <summary>
+    /// Acquires the monitor lock on <paramref name="target"/>.
+    /// </summary>
+    /// <param name="target">The lock object to enter.</param>
     public LockReleaser(object target)
     {
         this.target = target ?? throw new ArgumentNullException(nameof(target));
@@ -19,7 +23,10 @@ internal sealed class LockReleaser : IDisposable
     /// </summary>
     public void Dispose()
     {
-        Monitor.Exit(target);
+        if (target is not null)
+        {
+            Monitor.Exit(target);
+        }
     }
 }
 #endif

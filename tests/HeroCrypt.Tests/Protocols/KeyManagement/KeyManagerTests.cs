@@ -510,6 +510,21 @@ public class KeyManagerTests
 
             Assert.Null(retrievedKey);
         }
+
+        [Fact]
+        public void DisposedManager_ThrowsObjectDisposedException()
+        {
+            var manager = KeyManager.CreateKeyRotation(
+                TestHelpers.RandomBytes(32), TestHelpers.RandomBytes(16), TimeSpan.FromHours(1));
+            var (_, ts) = manager.GetCurrentKey();
+            manager.Dispose();
+            manager.Dispose(); // Idempotent
+
+            Assert.Throws<ObjectDisposedException>(() => _ = manager.GetCurrentKey());
+            Assert.Throws<ObjectDisposedException>(() => _ = manager.ForceRotation());
+            Assert.Throws<ObjectDisposedException>(() => manager.GetKeyByTimestamp(ts));
+            Assert.Throws<ObjectDisposedException>(manager.GetAllActiveKeys);
+        }
     }
 
     /// <summary>
@@ -684,6 +699,21 @@ public class KeyManagerTests
 
             var allKeys = tree.GetAllKeys();
             Assert.False(allKeys.ContainsKey("app/temp"));
+        }
+
+        [Fact]
+        public void DisposedTree_ThrowsObjectDisposedException()
+        {
+            var tree = KeyManager.CreateDerivationTree(
+                TestHelpers.RandomBytes(32), TestHelpers.RandomBytes(16));
+            _ = tree.DeriveKey("app/user");
+            tree.Dispose();
+            tree.Dispose(); // Idempotent
+
+            Assert.Throws<ObjectDisposedException>(() => tree.DeriveKey("app/user"));
+            Assert.Throws<ObjectDisposedException>(() => tree.DeriveKeys(["app/a"]));
+            Assert.Throws<ObjectDisposedException>(tree.GetAllKeys);
+            Assert.Throws<ObjectDisposedException>(() => tree.ClearKey("app/user"));
         }
     }
 

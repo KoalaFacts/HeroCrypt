@@ -498,5 +498,33 @@ public class EcdsaCoreTests
 
             Assert.True(isValid);
         }
+
+        [Fact]
+        public void Builder_Dispose_DoesNotWipeCallerKeyBuffers()
+        {
+            var originalKey = core.GenerateKeyPair(256);
+            var expectedD = (byte[])originalKey.D!.Clone();
+
+            using (var b1 = EcdsaBuilder.Create().WithKeyParameters(originalKey).WithData(TestMessage))
+            {
+                _ = b1.Sign();
+            }
+            Assert.Equal(expectedD, originalKey.D);
+
+            using (var b2 = EcdsaBuilder.Create().WithRawKey(originalKey.D, originalKey.Q.X!, originalKey.Q.Y!).WithData(TestMessage))
+            {
+                _ = b2.Sign();
+            }
+            Assert.Equal(expectedD, originalKey.D);
+
+            ECParameters generated;
+            byte[] expectedGeneratedD;
+            using (var b3 = EcdsaBuilder.Create().WithCurve(EcdsaCurve.P256))
+            {
+                generated = b3.GenerateKeyPair();
+                expectedGeneratedD = (byte[])generated.D!.Clone();
+            }
+            Assert.Equal(expectedGeneratedD, generated.D);
+        }
     }
 }

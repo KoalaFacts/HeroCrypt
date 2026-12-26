@@ -218,13 +218,13 @@ public sealed class ScryptBuilder : IDisposable
     }
 
     /// <summary>
-    /// Configures parameters for sensitive data protection (N=1048576, r=8, p=1).
-    /// Slower derivation time, suitable for sensitive data.
+    /// Configures parameters for sensitive data protection (N=131072, r=8, p=1; 128 MiB).
+    /// Slower derivation time, suitable for sensitive data while staying within <see cref="ScryptCore.DEFAULT_MAX_MEMORY"/>.
     /// </summary>
     /// <returns>The builder instance for method chaining.</returns>
     public ScryptBuilder WithSensitivePreset()
     {
-        n = 1048576;   // 2^20
+        n = 131072;    // 2^17 (128 MiB at r=8, p=1 — matches ScryptCore.DEFAULT_MAX_MEMORY)
         r = 8;
         p = 1;
         return this;

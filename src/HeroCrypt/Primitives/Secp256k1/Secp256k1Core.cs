@@ -8,9 +8,10 @@ namespace HeroCrypt.Primitives.Secp256k1;
 /// <summary>
 /// Managed SEC 2 secp256k1 key and RFC 6979 deterministic ECDSA operations.
 /// </summary>
-/// <remarks>Uses variable-time System.Numerics.BigInteger arithmetic. This implementation
-/// is not qualified against local timing/cache side channels, and BigInteger secret
-/// storage cannot be reliably zeroized. Byte buffers are cleared where owned.</remarks>
+/// <remarks>Point multiplication uses a branchless fixed-iteration Montgomery ladder with
+/// complete projective formulas over fixed-width 32-bit limbs (stack-only). Scalar inversion
+/// and RFC 6979 nonce conversion still use System.Numerics.BigInteger, which is variable-time
+/// and immutable. Byte buffers are cleared where owned.</remarks>
 internal sealed class Secp256k1Core
 {
     /// <summary>The size of a secp256k1 private key in bytes.</summary>
@@ -86,7 +87,7 @@ internal sealed class Secp256k1Core
             }
 
             // Preserve Bitcoin-style low-S normalization and compact r || s encoding.
-            if (s > order / 2) s = order - s;
+            if (s > Secp256k1Math.HalfOrder) s = order - s;
             var signature = new byte[SIGNATURE_SIZE];
             Secp256k1Math.EncodeScalar(r).CopyTo(signature, 0);
             Secp256k1Math.EncodeScalar(s).CopyTo(signature, 32);
@@ -108,13 +109,22 @@ internal sealed class Secp256k1Core
         {
             throw new ArgumentException("Signature must be 64 bytes", nameof(signature));
         }
-        ValidatePublicKeyLength(publicKey);
+        ArgumentHelper.ThrowIfNull(publicKey);
+        if (publicKey.Length is not COMPRESSED_PUBLIC_KEY_SIZE and not UNCOMPRESSED_PUBLIC_KEY_SIZE)
+        {
+            return false;
+        }
 
-        var point = Secp256k1Math.Decode(publicKey);
+        if (!Secp256k1Math.TryDecode(publicKey, out var point))
+        {
+            return false;
+        }
+
         var r = Secp256k1Math.ReadScalar(signature.AsSpan(0, 32));
         var s = Secp256k1Math.ReadScalar(signature.AsSpan(32, 32));
         var order = Secp256k1Math.Order;
-        if (r.Sign <= 0 || s.Sign <= 0 || r >= order || s >= order) return false;
+        // Reject zero, out-of-range, and high-S malleable signatures (enforce low-S: 1 <= s <= n/2).
+        if (r.Sign <= 0 || s.Sign <= 0 || r >= order || s > Secp256k1Math.HalfOrder) return false;
         var inverse = BigInteger.ModPow(s, order - 2, order);
         var u1 = Secp256k1Math.Mod(Secp256k1Math.ReadScalar(messageHash) * inverse, order);
         var u2 = Secp256k1Math.Mod(r * inverse, order);
@@ -178,14 +188,4 @@ internal sealed class Secp256k1Core
             throw new ArgumentException("Message hash must be 32 bytes", nameof(messageHash));
         }
     }
-
-    private static void ValidatePublicKeyLength(byte[] publicKey)
-    {
-        ArgumentHelper.ThrowIfNull(publicKey);
-        if (publicKey.Length is not COMPRESSED_PUBLIC_KEY_SIZE and not UNCOMPRESSED_PUBLIC_KEY_SIZE)
-        {
-            throw new ArgumentException("Public key must be 33 or 65 bytes", nameof(publicKey));
-        }
-    }
-
 }

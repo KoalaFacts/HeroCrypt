@@ -1,8 +1,9 @@
 using System.Security.Cryptography;
+using HeroCrypt.Polyfills;
 using HeroCrypt.Primitives.Hkdf;
 using HeroCrypt.Security;
 
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
 using LockType = System.Threading.Lock;
 using LockScope = System.Threading.Lock.Scope;
 #else
@@ -22,12 +23,15 @@ public class KeyDerivationTree : IDisposable
     private readonly int keySize;
     private readonly Dictionary<string, byte[]> derivedKeys;
     private readonly LockType syncLock = new();
+    private bool disposed;
 
-#if !NET9_0_OR_GREATER
+#if !NET10_0_OR_GREATER
     private LockReleaser EnterLock() => new(syncLock);
 #else
     private LockScope EnterLock() => syncLock.EnterScope();
 #endif
+
+    private void ThrowIfDisposed() => ArgumentHelper.ThrowIfDisposed(disposed, this);
 
     internal KeyDerivationTree(byte[] rootKey, byte[] salt, int maxDepth, int keySize)
     {
@@ -48,6 +52,7 @@ public class KeyDerivationTree : IDisposable
         var normalizedPath = NormalizePath(path);
 
         using var guard = EnterLock();
+        ThrowIfDisposed();
         if (derivedKeys.TryGetValue(normalizedPath, out var existingKey))
         {
             return (byte[])existingKey.Clone();
@@ -55,10 +60,17 @@ public class KeyDerivationTree : IDisposable
 
         // Derive key using normalized path as context
         var context = System.Text.Encoding.UTF8.GetBytes(normalizedPath);
-        var derivedKey = new HkdfCore(SecurityPolicy.CurrentPolicy).DeriveKey(rootKey, salt, context, keySize, HashAlgorithmName.SHA256);
+        try
+        {
+            var derivedKey = new HkdfCore(SecurityPolicy.CurrentPolicy).DeriveKey(rootKey, salt, context, keySize, HashAlgorithmName.SHA256);
 
-        derivedKeys[normalizedPath] = derivedKey;
-        return (byte[])derivedKey.Clone();
+            derivedKeys[normalizedPath] = derivedKey;
+            return (byte[])derivedKey.Clone();
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(context);
+        }
     }
 
     /// <summary>
@@ -77,6 +89,11 @@ public class KeyDerivationTree : IDisposable
         }
 #endif
 
+        using (EnterLock())
+        {
+            ThrowIfDisposed();
+        }
+
         var result = new Dictionary<string, byte[]>();
         foreach (var path in paths)
         {
@@ -92,6 +109,7 @@ public class KeyDerivationTree : IDisposable
     public Dictionary<string, byte[]> GetAllKeys()
     {
         using var guard = EnterLock();
+        ThrowIfDisposed();
         var result = new Dictionary<string, byte[]>(derivedKeys.Count);
         foreach (var (path, key) in derivedKeys)
         {
@@ -108,6 +126,7 @@ public class KeyDerivationTree : IDisposable
     {
         var normalizedPath = NormalizePath(path);
         using var guard = EnterLock();
+        ThrowIfDisposed();
         if (derivedKeys.TryGetValue(normalizedPath, out var key))
         {
             SecureMemoryOperations.SecureClear(key);
@@ -137,6 +156,12 @@ public class KeyDerivationTree : IDisposable
     public void Dispose()
     {
         using var guard = EnterLock();
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
         foreach (var key in derivedKeys.Values)
         {
             SecureMemoryOperations.SecureClear(key);

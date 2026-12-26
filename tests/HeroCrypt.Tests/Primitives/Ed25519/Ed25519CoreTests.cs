@@ -321,6 +321,79 @@ public class Ed25519CoreTests
             // Assert
             Assert.False(result);
         }
+
+        [Fact]
+        public void Verify_MalleableSGreaterOrEqualL_ReturnsFalse()
+        {
+            // RFC 8032 §5.1.7: adding group order L to S yields S >= L, which must be rejected.
+            var (privateKey, publicKey) = core.GenerateKeyPair();
+            var message = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var signature = core.Sign(message, privateKey);
+
+            var l = new byte[]
+            {
+                0xED, 0xD3, 0xF5, 0x5C, 0x1A, 0x63, 0x12, 0x58,
+                0xD6, 0x9C, 0xF7, 0xA2, 0xDE, 0xF9, 0xDE, 0x14,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10
+            };
+
+            // Add L to S (little-endian) -> guaranteed S' >= L and < 2^256 (since L ~ 2^252).
+            var malleable = (byte[])signature.Clone();
+            var carry = 0;
+            for (var i = 0; i < 32; i++)
+            {
+                var sum = malleable[32 + i] + l[i] + carry;
+                malleable[32 + i] = (byte)(sum & 0xFF);
+                carry = sum >> 8;
+            }
+
+            Assert.True(core.Verify(message, signature, publicKey));
+            Assert.False(core.Verify(message, malleable, publicKey));
+        }
+
+        [Fact]
+        public void Verify_NonCanonicalPublicKeyOrR_ReturnsFalse()
+        {
+            var (privateKey, publicKey) = core.GenerateKeyPair();
+            var message = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var signature = core.Sign(message, privateKey);
+
+            // y = p (2^255 - 19) is non-canonical.
+            var nonCanonicalY = new byte[32];
+            Array.Fill(nonCanonicalY, (byte)0xFF);
+            nonCanonicalY[0] = 0xED;
+            nonCanonicalY[31] = 0x7F;
+
+            Assert.False(core.Verify(message, signature, nonCanonicalY));
+
+            var nonCanonicalR = (byte[])signature.Clone();
+            nonCanonicalY.CopyTo(nonCanonicalR, 0);
+            Assert.False(core.Verify(message, nonCanonicalR, publicKey));
+        }
+
+        [Fact]
+        public void Verify_SmallOrderPublicKeyOrR_ReturnsFalse()
+        {
+            // Identity point (0, 1) encoded in Ed25519 is [1, 0, ..., 0].
+            var identityPoint = new byte[32];
+            identityPoint[0] = 1;
+            var message = TestHelpers.RandomBytes(TestDataSizes.Small);
+            var signature = new byte[SIGNATURE_SIZE];
+            identityPoint.CopyTo(signature, 0); // R = identity, S = 0 -> satisfies S*B = R + k*A for A = identity!
+
+            Assert.False(core.Verify(message, signature, identityPoint));
+
+            // Also reject valid key paired with small-order R.
+            var (_, publicKey) = core.GenerateKeyPair();
+            Assert.False(core.Verify(message, signature, publicKey));
+
+            // Also reject non-canonical sign-bit=1 encoding of identity point (0, 1).
+            var negZeroIdentity = new byte[32];
+            negZeroIdentity[0] = 1;
+            negZeroIdentity[31] = 0x80;
+            Assert.False(core.Verify(message, signature, negZeroIdentity));
+        }
     }
 
     /// <summary>

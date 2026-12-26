@@ -53,6 +53,25 @@ internal sealed class Curve25519Core
             N8 = source.N8;
             N9 = source.N9;
         }
+
+        /// <summary>
+        /// Clears all limb values to zero using volatile writes.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
+        public void Clear()
+        {
+            Volatile.Write(ref N0, 0);
+            Volatile.Write(ref N1, 0);
+            Volatile.Write(ref N2, 0);
+            Volatile.Write(ref N3, 0);
+            Volatile.Write(ref N4, 0);
+            Volatile.Write(ref N5, 0);
+            Volatile.Write(ref N6, 0);
+            Volatile.Write(ref N7, 0);
+            Volatile.Write(ref N8, 0);
+            Volatile.Write(ref N9, 0);
+            Thread.MemoryBarrier();
+        }
     }
 
     /// <summary>
@@ -163,55 +182,56 @@ internal sealed class Curve25519Core
         Array.Copy(scalar, clampedScalar, KEY_SIZE);
         ClampPrivateKey(clampedScalar);
 
+        Long10 dx = new();
+        Long10 t1 = new();
+        Long10 t2 = new();
+        Long10 t3 = new();
+        Long10 t4 = new();
+        Long10 x0 = new();
+        Long10 x1 = new();
+        Long10 z0 = new();
+        Long10 z1 = new();
+
         try
         {
-            Long10 dx = new();
-            Long10 t1 = new();
-            Long10 t2 = new();
-            Long10 t3 = new();
-            Long10 t4 = new();
-            Long10[] x = new Long10[2];
-            Long10[] z = new Long10[2];
-            x[0] = new Long10();
-            x[1] = new Long10();
-            z[0] = new Long10();
-            z[1] = new Long10();
-
             // Unpack the base point
             Unpack(dx, point);
 
             // 0G = point-at-infinity
-            x[0].N0 = 1;
-            // z[0] is already zero
+            x0.N0 = 1;
+            // z0 is already zero
 
             // 1G = G
-            Copy(x[1], dx);
-            z[1].N0 = 1;
+            Copy(x1, dx);
+            z1.N0 = 1;
 
-            // Montgomery ladder - process all 256 bits
+            // Montgomery ladder - process all 256 bits using branchless arithmetic cswap
+            // (eliminates secret-bit array indexing cache-timing side channel).
+            int swap = 0;
             for (int i = 32; i-- != 0;)
             {
                 for (int j = 8; j-- != 0;)
                 {
-                    // Swap arguments depending on bit
-                    int bit1 = ((clampedScalar[i] & 0xFF) >> j) & 1;
-                    int bit0 = (~(clampedScalar[i] & 0xFF) >> j) & 1;
-                    Long10 ax = x[bit0];
-                    Long10 az = z[bit0];
-                    Long10 bx = x[bit1];
-                    Long10 bz = z[bit1];
+                    int bit = ((clampedScalar[i] & 0xFF) >> j) & 1;
+                    swap ^= bit;
+                    CSwap(x0, x1, swap);
+                    CSwap(z0, z1, swap);
+                    swap = bit;
 
-                    // a' = a + b
-                    // b' = 2 * b
-                    MontPrep(t1, t2, ax, az);
-                    MontPrep(t3, t4, bx, bz);
-                    MontAdd(t1, t2, t3, t4, ax, az, dx);
-                    MontDbl(t1, t2, t3, t4, bx, bz);
+                    // (x1, z1) = (x1, z1) + (x0, z0)
+                    // (x0, z0) = 2 * (x0, z0)
+                    MontPrep(t1, t2, x1, z1);
+                    MontPrep(t3, t4, x0, z0);
+                    MontAdd(t1, t2, t3, t4, x1, z1, dx);
+                    MontDbl(t1, t2, t3, t4, x0, z0);
                 }
             }
 
-            Recip(t1, z[0]);
-            Multiply(dx, x[0], t1);
+            CSwap(x0, x1, swap);
+            CSwap(z0, z1, swap);
+
+            Recip(t1, z0);
+            Multiply(dx, x0, t1);
 
             byte[] result = new byte[KEY_SIZE];
             Pack(dx, result);
@@ -220,7 +240,37 @@ internal sealed class Curve25519Core
         finally
         {
             SecureMemoryOperations.SecureClear(clampedScalar);
+            dx.Clear();
+            t1.Clear();
+            t2.Clear();
+            t3.Clear();
+            t4.Clear();
+            x0.Clear();
+            x1.Clear();
+            z0.Clear();
+            z1.Clear();
         }
+    }
+
+    /// <summary>
+    /// Constant-time branchless conditional swap of two field elements.
+    /// Swaps when <paramref name="swap"/> is 1; leaves unchanged when 0.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.NoOptimization)]
+    private static void CSwap(Long10 a, Long10 b, int swap)
+    {
+        long mask = -swap;
+        long t;
+        t = mask & (a.N0 ^ b.N0); a.N0 ^= t; b.N0 ^= t;
+        t = mask & (a.N1 ^ b.N1); a.N1 ^= t; b.N1 ^= t;
+        t = mask & (a.N2 ^ b.N2); a.N2 ^= t; b.N2 ^= t;
+        t = mask & (a.N3 ^ b.N3); a.N3 ^= t; b.N3 ^= t;
+        t = mask & (a.N4 ^ b.N4); a.N4 ^= t; b.N4 ^= t;
+        t = mask & (a.N5 ^ b.N5); a.N5 ^= t; b.N5 ^= t;
+        t = mask & (a.N6 ^ b.N6); a.N6 ^= t; b.N6 ^= t;
+        t = mask & (a.N7 ^ b.N7); a.N7 ^= t; b.N7 ^= t;
+        t = mask & (a.N8 ^ b.N8); a.N8 ^= t; b.N8 ^= t;
+        t = mask & (a.N9 ^ b.N9); a.N9 ^= t; b.N9 ^= t;
     }
 
     /// <summary>
@@ -501,99 +551,115 @@ internal sealed class Curve25519Core
         Long10 t0 = new();
         Long10 t1 = new();
 
-        /* 2 */
-        Square(z2, x);
-        /* 4 */
-        Square(t1, z2);
-        /* 8 */
-        Square(t0, t1);
-        /* 9 */
-        Multiply(z9, t0, x);
-        /* 11 */
-        Multiply(z11, z9, z2);
-        /* 22 */
-        Square(t0, z11);
-        /* 2^5 - 2^0 = 31 */
-        Multiply(z2_5_0, t0, z9);
+        try
+        {
+            /* 2 */
+            Square(z2, x);
+            /* 4 */
+            Square(t1, z2);
+            /* 8 */
+            Square(t0, t1);
+            /* 9 */
+            Multiply(z9, t0, x);
+            /* 11 */
+            Multiply(z11, z9, z2);
+            /* 22 */
+            Square(t0, z11);
+            /* 2^5 - 2^0 = 31 */
+            Multiply(z2_5_0, t0, z9);
 
-        /* 2^6 - 2^1 */
-        Square(t0, z2_5_0);
-        /* 2^7 - 2^2 */
-        Square(t1, t0);
-        /* 2^8 - 2^3 */
-        Square(t0, t1);
-        /* 2^9 - 2^4 */
-        Square(t1, t0);
-        /* 2^10 - 2^5 */
-        Square(t0, t1);
-        /* 2^10 - 2^0 */
-        Multiply(z2_10_0, t0, z2_5_0);
+            /* 2^6 - 2^1 */
+            Square(t0, z2_5_0);
+            /* 2^7 - 2^2 */
+            Square(t1, t0);
+            /* 2^8 - 2^3 */
+            Square(t0, t1);
+            /* 2^9 - 2^4 */
+            Square(t1, t0);
+            /* 2^10 - 2^5 */
+            Square(t0, t1);
+            /* 2^10 - 2^0 */
+            Multiply(z2_10_0, t0, z2_5_0);
 
-        /* 2^11 - 2^1 */
-        Square(t0, z2_10_0);
-        /* 2^12 - 2^2 */
-        Square(t1, t0);
-        /* 2^20 - 2^10 */
-        for (int i = 2; i < 10; i += 2) { Square(t0, t1); Square(t1, t0); }
-        /* 2^20 - 2^0 */
-        Multiply(z2_20_0, t1, z2_10_0);
+            /* 2^11 - 2^1 */
+            Square(t0, z2_10_0);
+            /* 2^12 - 2^2 */
+            Square(t1, t0);
+            /* 2^20 - 2^10 */
+            for (int i = 2; i < 10; i += 2) { Square(t0, t1); Square(t1, t0); }
+            /* 2^20 - 2^0 */
+            Multiply(z2_20_0, t1, z2_10_0);
 
-        /* 2^21 - 2^1 */
-        Square(t0, z2_20_0);
-        /* 2^22 - 2^2 */
-        Square(t1, t0);
-        /* 2^40 - 2^20 */
-        for (int i = 2; i < 20; i += 2) { Square(t0, t1); Square(t1, t0); }
-        /* 2^40 - 2^0 */
-        Multiply(t0, t1, z2_20_0);
+            /* 2^21 - 2^1 */
+            Square(t0, z2_20_0);
+            /* 2^22 - 2^2 */
+            Square(t1, t0);
+            /* 2^40 - 2^20 */
+            for (int i = 2; i < 20; i += 2) { Square(t0, t1); Square(t1, t0); }
+            /* 2^40 - 2^0 */
+            Multiply(t0, t1, z2_20_0);
 
-        /* 2^41 - 2^1 */
-        Square(t1, t0);
-        /* 2^42 - 2^2 */
-        Square(t0, t1);
-        /* 2^50 - 2^10 */
-        for (int i = 2; i < 10; i += 2) { Square(t1, t0); Square(t0, t1); }
-        /* 2^50 - 2^0 */
-        Multiply(z2_50_0, t0, z2_10_0);
+            /* 2^41 - 2^1 */
+            Square(t1, t0);
+            /* 2^42 - 2^2 */
+            Square(t0, t1);
+            /* 2^50 - 2^10 */
+            for (int i = 2; i < 10; i += 2) { Square(t1, t0); Square(t0, t1); }
+            /* 2^50 - 2^0 */
+            Multiply(z2_50_0, t0, z2_10_0);
 
-        /* 2^51 - 2^1 */
-        Square(t0, z2_50_0);
-        /* 2^52 - 2^2 */
-        Square(t1, t0);
-        /* 2^100 - 2^50 */
-        for (int i = 2; i < 50; i += 2) { Square(t0, t1); Square(t1, t0); }
-        /* 2^100 - 2^0 */
-        Multiply(z2_100_0, t1, z2_50_0);
+            /* 2^51 - 2^1 */
+            Square(t0, z2_50_0);
+            /* 2^52 - 2^2 */
+            Square(t1, t0);
+            /* 2^100 - 2^50 */
+            for (int i = 2; i < 50; i += 2) { Square(t0, t1); Square(t1, t0); }
+            /* 2^100 - 2^0 */
+            Multiply(z2_100_0, t1, z2_50_0);
 
-        /* 2^101 - 2^1 */
-        Square(t1, z2_100_0);
-        /* 2^102 - 2^2 */
-        Square(t0, t1);
-        /* 2^200 - 2^100 */
-        for (int i = 2; i < 100; i += 2) { Square(t1, t0); Square(t0, t1); }
-        /* 2^200 - 2^0 */
-        Multiply(t1, t0, z2_100_0);
+            /* 2^101 - 2^1 */
+            Square(t1, z2_100_0);
+            /* 2^102 - 2^2 */
+            Square(t0, t1);
+            /* 2^200 - 2^100 */
+            for (int i = 2; i < 100; i += 2) { Square(t1, t0); Square(t0, t1); }
+            /* 2^200 - 2^0 */
+            Multiply(t1, t0, z2_100_0);
 
-        /* 2^201 - 2^1 */
-        Square(t0, t1);
-        /* 2^202 - 2^2 */
-        Square(t1, t0);
-        /* 2^250 - 2^50 */
-        for (int i = 2; i < 50; i += 2) { Square(t0, t1); Square(t1, t0); }
-        /* 2^250 - 2^0 */
-        Multiply(t0, t1, z2_50_0);
+            /* 2^201 - 2^1 */
+            Square(t0, t1);
+            /* 2^202 - 2^2 */
+            Square(t1, t0);
+            /* 2^250 - 2^50 */
+            for (int i = 2; i < 50; i += 2) { Square(t0, t1); Square(t1, t0); }
+            /* 2^250 - 2^0 */
+            Multiply(t0, t1, z2_50_0);
 
-        /* 2^251 - 2^1 */
-        Square(t1, t0);
-        /* 2^252 - 2^2 */
-        Square(t0, t1);
-        /* 2^253 - 2^3 */
-        Square(t1, t0);
-        /* 2^254 - 2^4 */
-        Square(t0, t1);
-        /* 2^255 - 2^5 */
-        Square(t1, t0);
-        /* 2^255 - 21 */
-        Multiply(y, t1, z11);
+            /* 2^251 - 2^1 */
+            Square(t1, t0);
+            /* 2^252 - 2^2 */
+            Square(t0, t1);
+            /* 2^253 - 2^3 */
+            Square(t1, t0);
+            /* 2^254 - 2^4 */
+            Square(t0, t1);
+            /* 2^255 - 2^5 */
+            Square(t1, t0);
+            /* 2^255 - 21 */
+            Multiply(y, t1, z11);
+        }
+        finally
+        {
+            z2.Clear();
+            z9.Clear();
+            z11.Clear();
+            z2_5_0.Clear();
+            z2_10_0.Clear();
+            z2_20_0.Clear();
+            z2_50_0.Clear();
+            z2_100_0.Clear();
+            t0.Clear();
+            t1.Clear();
+        }
     }
 }

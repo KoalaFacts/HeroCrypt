@@ -280,5 +280,16 @@ public class ScryptCoreTests
 
             Assert.Equal(expected, key);
         }
+
+        [Fact]
+        public void SensitivePreset_StaysWithinDefaultMaxMemory()
+        {
+            using var builder = ScryptBuilder.Create()
+                .WithSensitivePreset()
+                .WithPassword("test-password")
+                .WithSalt(new byte[16]);
+
+            Assert.True(builder.CalculateMemoryUsage() <= ScryptCore.DEFAULT_MAX_MEMORY);
+        }
     }
 }

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using HeroCrypt.Primitives.Sha;
 using HeroCrypt.Security;
@@ -79,6 +80,10 @@ public class ShaCoreTests
     [Fact]
     public void Sha3_MatchesNistFips202Vectors()
     {
+        Assert.SkipUnless(
+            SHA3_256.IsSupported && SHA3_384.IsSupported && SHA3_512.IsSupported,
+            "SHA-3 is not supported on this platform.");
+
         var core = new ShaCore(SecurityPolicyOptions.Default);
 
         // FIPS 202 "abc" vectors
@@ -98,6 +103,10 @@ public class ShaCoreTests
     [Fact]
     public void Shake_MatchesFips202AndRejectsNonPositiveLength()
     {
+        Assert.SkipUnless(
+            Shake128.IsSupported && Shake256.IsSupported,
+            "SHAKE is not supported on this platform.");
+
         var core = new ShaCore(SecurityPolicyOptions.Default);
 
         // FIPS 202 SHAKE128("abc", 32) and SHAKE256("abc", 64)

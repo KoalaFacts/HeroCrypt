@@ -377,4 +377,54 @@ public class ChaCha20Poly1305CoreTests
             Assert.Throws<CryptographicException>(() => core.Decrypt(bclCombined, key, alteredNonce, associatedData));
         }
     }
+
+    /// <summary>
+    /// Security policy and builder safety regression tests for ChaCha20-Poly1305.
+    /// </summary>
+    [Trait("Category", TestCategories.SECURITY)]
+    [Trait("Category", TestCategories.FAST)]
+    public class PolicyAndSafetyTests
+    {
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void Builder_EmptyNonce_RejectsBeforeReturningUnrecoverableCiphertext(int nonceMode)
+        {
+            using var builder = ChaCha20Poly1305Builder.Create().WithKey(new byte[KEY_SIZE]);
+            if (nonceMode == 0)
+            {
+                byte[] emptyNonce = [];
+                builder.WithNonce(emptyNonce);
+            }
+            else
+            {
+                ReadOnlySpan<byte> emptyNonce = [];
+                builder.WithNonce(emptyNonce);
+            }
+
+            Assert.Throws<InvalidOperationException>(() => builder.Encrypt([1, 2, 3]));
+            Assert.Throws<InvalidOperationException>(() => builder.Decrypt(new byte[TAG_SIZE]));
+            Assert.Empty(builder.GetNonce());
+
+            builder.WithNonce(new byte[NONCE_SIZE]);
+            var ciphertext = builder.Encrypt([1, 2, 3]);
+            CryptoAssertions.AssertBytesEqual([1, 2, 3], builder.Decrypt(ciphertext));
+        }
+
+        [Fact]
+        public void Core_DeterministicMode_EnforcesAllowDeterministicNonSiv()
+        {
+            var key = new byte[KEY_SIZE];
+            Assert.Throws<InvalidOperationException>(() =>
+                new ChaCha20Poly1305Core().Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            Assert.Throws<InvalidOperationException>(() =>
+                new ChaCha20Poly1305Core(HeroCrypt.Security.SecurityPolicyOptions.Strict with { AllowDeterministicNonSiv = true })
+                    .Encrypt([1, 2, 3], key, deterministicMode: true));
+
+            var result = new ChaCha20Poly1305Core(HeroCrypt.Security.SecurityPolicyOptions.Testing)
+                .Encrypt([1, 2, 3], key, deterministicMode: true);
+            Assert.Equal(new byte[NONCE_SIZE], result.Nonce);
+        }
+    }
 }

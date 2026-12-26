@@ -504,16 +504,24 @@ public class VerificationBuilderTests
         }
 
         [Fact]
-        public void Verify_WithEmptyData_ThrowsArgumentException()
+        public void Verify_WithEmptyData_RoundTrips()
         {
             var key = TestHelpers.RandomBytes(32);
-            var signature = TestHelpers.RandomBytes(32);
+            var signature = HeroCryptBuilder.Sign().WithHmacSha256().WithKey(key).Sign([]);
+            var badSignature = TestHelpers.TamperFirst(signature);
 
-            Assert.Throws<ArgumentException>(() =>
+            Assert.True(
                 HeroCryptBuilder.Verify()
                     .WithHmacSha256()
                     .WithPublicKey(key)
                     .WithSignature(signature)
+                    .Verify([]));
+
+            Assert.False(
+                HeroCryptBuilder.Verify()
+                    .WithHmacSha256()
+                    .WithPublicKey(key)
+                    .WithSignature(badSignature)
                     .Verify([]));
         }
 

@@ -221,6 +221,13 @@ public sealed class ChaCha20Poly1305Builder : IDisposable
         {
             throw new InvalidOperationException("Nonce has not been set. Use WithNonce() or WithRandomNonce() first.");
         }
+
+        // An empty nonce makes the core generate a random nonce that this
+        // ciphertext-only builder cannot return. Reject it before encryption.
+        if (nonce.Length == 0)
+        {
+            throw new InvalidOperationException("ChaCha20-Poly1305 nonce cannot be empty. Configure a 12-byte nonce.");
+        }
     }
 
     private void ClearKey()

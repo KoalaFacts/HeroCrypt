@@ -42,7 +42,7 @@ public sealed class VerificationBuilder : IDisposable
 {
     private readonly SyncLock syncLock = new();
     private SignatureAlgorithm algorithm = SignatureAlgorithm.Ed25519;
-    private SecurityPolicyOptions securityPolicy = SecurityPolicy.CurrentPolicy;
+    private SecurityPolicyOptions? securityPolicy;
     private byte[]? publicKey;
     private byte[]? signature;
     private bool disposed;
@@ -363,11 +363,13 @@ public sealed class VerificationBuilder : IDisposable
             if (signature == null)
                 throw new InvalidOperationException("Signature must be set using WithSignature()");
 
-            InputValidator.ValidateByteArray(data, nameof(data));
+            if (data is null)
+                throw new ArgumentException("Data cannot be null.", nameof(data));
+            InputValidator.ValidateByteArray(data, nameof(data), allowEmpty: true);
             InputValidator.ValidateByteArray(signature, nameof(signature));
             InputValidator.ValidateByteArray(publicKey, nameof(publicKey));
 
-            return SignatureBuilder.VerifyInternal(data, signature, publicKey, algorithm, securityPolicy);
+            return SignatureBuilder.VerifyInternal(data, signature, publicKey, algorithm, SecurityPolicy.GetEffective(securityPolicy));
         }
     }
 

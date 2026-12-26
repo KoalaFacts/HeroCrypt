@@ -44,7 +44,7 @@ namespace HeroCrypt.Operations;
 public sealed class HashBuilder : IDisposable
 {
     private readonly SyncLock syncLock = new();
-    private readonly SecurityPolicyOptions securityPolicy;
+    private readonly SecurityPolicyOptions? securityPolicy;
     private HashingAlgorithm algorithm = HashingAlgorithm.Sha256;
     private byte[]? key;
     private int? outputLength;
@@ -54,10 +54,10 @@ public sealed class HashBuilder : IDisposable
     /// <summary>
     /// Initializes a new instance of the <see cref="HashBuilder"/> class.
     /// </summary>
-    /// <param name="securityPolicy">Optional security policy. If null, uses <see cref="SecurityPolicy.CurrentPolicy"/>.</param>
+    /// <param name="securityPolicy">Optional security policy. If null, resolves <see cref="SecurityPolicy.CurrentPolicy"/> at operation time.</param>
     internal HashBuilder(SecurityPolicyOptions? securityPolicy = null)
     {
-        this.securityPolicy = securityPolicy ?? SecurityPolicy.CurrentPolicy;
+        this.securityPolicy = securityPolicy;
     }
 
     private void ThrowIfDisposed()
@@ -283,14 +283,42 @@ public sealed class HashBuilder : IDisposable
 
     private void ThrowIfLegacyNotAllowed(string algorithmName, string recommendation)
     {
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+        if (effectivePolicy.Level is SecurityLevel.Strict or SecurityLevel.Compliance)
+        {
+            throw new SecurityPolicyException(
+                algorithmName,
+                recommendation,
+                $"{algorithmName} is not permitted under {effectivePolicy.Level} security policy",
+                effectivePolicy.Level);
+        }
+
         if (!allowLegacyAlgorithms)
         {
             throw new SecurityPolicyException(
                 algorithmName,
                 recommendation,
                 $"{algorithmName} is a deprecated/insecure algorithm",
-                SecurityLevel.Standard);
+                effectivePolicy.Level);
         }
+    }
+
+    private SecurityPolicyOptions ResolveEffectivePolicy(HashingAlgorithm targetAlgorithm)
+    {
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+#pragma warning disable CS0618 // Internal opt-in check for explicitly allowed legacy algorithms
+        if (allowLegacyAlgorithms &&
+            effectivePolicy.Level == SecurityLevel.Standard &&
+            targetAlgorithm is HashingAlgorithm.Md5 or HashingAlgorithm.Sha1)
+        {
+            // Scoped opt-in allows only MD5/SHA-1 under Standard policy;
+            // it never overrides Strict or Compliance or unrelated algorithms.
+            CryptoAudit.CheckAlgorithm(targetAlgorithm == HashingAlgorithm.Md5 ? "MD5" : "SHA-1");
+            return effectivePolicy with { Level = SecurityLevel.None };
+        }
+#pragma warning restore CS0618
+
+        return effectivePolicy;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -372,7 +400,9 @@ public sealed class HashBuilder : IDisposable
         using (syncLock.EnterScope())
         {
             ThrowIfDisposed();
-            InputValidator.ValidateByteArray(data, nameof(data));
+            if (data is null)
+                throw new ArgumentException("Data cannot be null.", nameof(data));
+            InputValidator.ValidateByteArray(data, nameof(data), allowEmpty: true);
 
             if (key != null)
             {
@@ -490,8 +520,7 @@ public sealed class HashBuilder : IDisposable
 
     private byte[] Compute(byte[] data, HashingAlgorithm algorithm, int? outputLength)
     {
-        // Use Testing policy when legacy algorithms are explicitly allowed
-        var effectivePolicy = allowLegacyAlgorithms ? SecurityPolicyOptions.Testing : securityPolicy;
+        var effectivePolicy = ResolveEffectivePolicy(algorithm);
         var shaCore = new ShaCore(effectivePolicy);
         var blake2bCore = new Blake2bCore(effectivePolicy);
 
@@ -534,8 +563,7 @@ public sealed class HashBuilder : IDisposable
 
     private byte[] ComputeKeyed(byte[] data, byte[] key, HashingAlgorithm algorithm)
     {
-        // Use Testing policy when legacy algorithms are explicitly allowed
-        var effectivePolicy = allowLegacyAlgorithms ? SecurityPolicyOptions.Testing : securityPolicy;
+        var effectivePolicy = ResolveEffectivePolicy(algorithm);
         var shaCore = new ShaCore(effectivePolicy);
         var blake2bCore = new Blake2bCore(effectivePolicy);
 
@@ -583,8 +611,7 @@ public sealed class HashBuilder : IDisposable
     private byte[] ComputeSha3_256(byte[] data)
     {
 #if NET8_0_OR_GREATER
-        var effectivePolicy = allowLegacyAlgorithms ? SecurityPolicyOptions.Testing : securityPolicy;
-        var shaCore = new ShaCore(effectivePolicy);
+        var shaCore = new ShaCore(SecurityPolicy.GetEffective(securityPolicy));
         return shaCore.ComputeHashSha3_256(data);
 #else
         throw new PlatformNotSupportedException("SHA3-256 requires .NET 8 or later.");
@@ -594,8 +621,7 @@ public sealed class HashBuilder : IDisposable
     private byte[] ComputeSha3_384(byte[] data)
     {
 #if NET8_0_OR_GREATER
-        var effectivePolicy = allowLegacyAlgorithms ? SecurityPolicyOptions.Testing : securityPolicy;
-        var shaCore = new ShaCore(effectivePolicy);
+        var shaCore = new ShaCore(SecurityPolicy.GetEffective(securityPolicy));
         return shaCore.ComputeHashSha3_384(data);
 #else
         throw new PlatformNotSupportedException("SHA3-384 requires .NET 8 or later.");
@@ -605,8 +631,7 @@ public sealed class HashBuilder : IDisposable
     private byte[] ComputeSha3_512(byte[] data)
     {
 #if NET8_0_OR_GREATER
-        var effectivePolicy = allowLegacyAlgorithms ? SecurityPolicyOptions.Testing : securityPolicy;
-        var shaCore = new ShaCore(effectivePolicy);
+        var shaCore = new ShaCore(SecurityPolicy.GetEffective(securityPolicy));
         return shaCore.ComputeHashSha3_512(data);
 #else
         throw new PlatformNotSupportedException("SHA3-512 requires .NET 8 or later.");
@@ -616,8 +641,7 @@ public sealed class HashBuilder : IDisposable
     private byte[] ComputeShake128(byte[] data, int outputLength)
     {
 #if NET9_0_OR_GREATER
-        var effectivePolicy = allowLegacyAlgorithms ? SecurityPolicyOptions.Testing : securityPolicy;
-        var shaCore = new ShaCore(effectivePolicy);
+        var shaCore = new ShaCore(SecurityPolicy.GetEffective(securityPolicy));
         return shaCore.ComputeHashShake128(data, outputLength);
 #else
         throw new PlatformNotSupportedException("SHAKE128 requires .NET 9 or later.");
@@ -627,8 +651,7 @@ public sealed class HashBuilder : IDisposable
     private byte[] ComputeShake256(byte[] data, int outputLength)
     {
 #if NET9_0_OR_GREATER
-        var effectivePolicy = allowLegacyAlgorithms ? SecurityPolicyOptions.Testing : securityPolicy;
-        var shaCore = new ShaCore(effectivePolicy);
+        var shaCore = new ShaCore(SecurityPolicy.GetEffective(securityPolicy));
         return shaCore.ComputeHashShake256(data, outputLength);
 #else
         throw new PlatformNotSupportedException("SHAKE256 requires .NET 9 or later.");

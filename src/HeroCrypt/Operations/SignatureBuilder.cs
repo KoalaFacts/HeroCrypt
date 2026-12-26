@@ -56,7 +56,7 @@ public sealed class SignatureBuilder : IDisposable
 {
     private readonly SyncLock syncLock = new();
     private SignatureAlgorithm algorithm = SignatureAlgorithm.Ed25519;
-    private SecurityPolicyOptions securityPolicy = SecurityPolicy.CurrentPolicy;
+    private SecurityPolicyOptions? securityPolicy;
     private byte[]? privateKey;
     private bool disposed;
 
@@ -286,10 +286,12 @@ public sealed class SignatureBuilder : IDisposable
             if (privateKey == null)
                 throw new InvalidOperationException("Private key must be set using WithPrivateKey()");
 
-            InputValidator.ValidateByteArray(data, nameof(data));
+            if (data is null)
+                throw new ArgumentException("Data cannot be null.", nameof(data));
+            InputValidator.ValidateByteArray(data, nameof(data), allowEmpty: true);
             InputValidator.ValidateByteArray(privateKey, nameof(privateKey));
 
-            return SignInternal(data, privateKey, algorithm, securityPolicy);
+            return SignInternal(data, privateKey, algorithm, SecurityPolicy.GetEffective(securityPolicy));
         }
     }
 

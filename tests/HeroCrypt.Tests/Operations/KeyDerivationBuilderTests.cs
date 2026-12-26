@@ -1445,6 +1445,48 @@ public class KeyDerivationBuilderTests
                     .WithPassword("test")
                     .WithSalt(null!));
         }
+
+        [Fact]
+        public void DeriveKey_HkdfWithEmptySalt_Succeeds()
+        {
+            var derived = HeroCryptBuilder.DeriveKey()
+                .WithHkdfSha256()
+                .WithPassword("input-key-material")
+                .WithSalt([])
+                .WithInfo("context")
+                .WithOutputLength(32)
+                .DeriveKey();
+
+            Assert.Equal(32, derived.Length);
+        }
+
+        [Fact]
+        public void DeriveKey_Argon2idWithEmptyPasswordAndSalt_Succeeds()
+        {
+            byte[] emptyPassword = [];
+            var derived = HeroCryptBuilder.DeriveKey()
+                .WithArgon2id()
+                .WithPassword(emptyPassword)
+                .WithSalt([])
+                .WithOutputLength(32)
+                .DeriveKey();
+
+            Assert.Equal(32, derived.Length);
+        }
+
+        [Fact]
+        public void DeriveKey_ScryptWithEmptyPasswordAndSalt_Succeeds()
+        {
+            byte[] emptyPassword = [];
+            var derived = HeroCryptBuilder.DeriveKey()
+                .WithScrypt()
+                .WithPassword(emptyPassword)
+                .WithSalt([])
+                .WithOutputLength(32)
+                .DeriveKey();
+
+            Assert.Equal(32, derived.Length);
+        }
     }
 
     /// <summary>

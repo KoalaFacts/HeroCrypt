@@ -629,6 +629,135 @@ public class SecurityPolicyTests
 
             Assert.Throws<InvalidOperationException>(() => builder.Encrypt([1, 2, 3]));
         }
+
+        [Fact]
+        public void StrictPolicy_BlocksWeakAlgorithmsNonAeadAndShortKeys()
+        {
+            var strict = SecurityPolicyOptions.Strict;
+
+            // Non-AEAD / legacy stream / sub-256-bit / RSA PKCS#1 v1.5
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("AES-CBC"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("AES-ECB"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("AES-CFB"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("AES-CTR"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("CHACHA20"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("HC-128"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("HC-256"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("RABBIT"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("XSALSA20"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("AES-128"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("AES-192"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSymmetric("RSAPKCS1V15"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateHash("RIPEMD-160"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateHash("SHA-224"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateKdf("PBKDF2-SHA1"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateKdf("HKDF-SHA1"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateKdf("BCRYPT"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateKdf("ARGON2D"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSignature("HMACSHA1"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateSignature("RSASHA256"));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateKeySize("AES-GCM", 128));
+            Assert.Throws<SecurityPolicyException>(() => strict.ValidateKeySize("RSA", 2048));
+
+            // Allowed under Strict
+            Assert.Null(Record.Exception(() => strict.ValidateSymmetric("AES-256")));
+            Assert.Null(Record.Exception(() => strict.ValidateSymmetric("AES-GCM")));
+            Assert.Null(Record.Exception(() => strict.ValidateSymmetric("CHACHA20-POLY1305")));
+            Assert.Null(Record.Exception(() => strict.ValidateHash("SHA-256")));
+            Assert.Null(Record.Exception(() => strict.ValidateKdf("ARGON2ID")));
+            Assert.Null(Record.Exception(() => strict.ValidateSignature("RSAPSSSHA256")));
+            Assert.Null(Record.Exception(() => strict.ValidateKeySize("AES-GCM", 256)));
+            Assert.Null(Record.Exception(() => strict.ValidateKeySize("RSA", 3072)));
+
+            // Even if AllowDeterministicNonSiv was toggled, Strict forbids deterministic non-SIV
+            var strictWithFlag = strict with { AllowDeterministicNonSiv = true };
+            Assert.Throws<InvalidOperationException>(() =>
+                new ChaCha20Poly1305Core(strictWithFlag).Encrypt([1, 2, 3], new byte[32], deterministicMode: true));
+        }
+
+        [Fact]
+        public void CompliancePolicy_BlocksNonFipsAndAllowsFipsApproved()
+        {
+            var compliance = SecurityPolicyOptions.Compliance;
+
+            // Non-FIPS must be blocked
+            foreach (var blocked in new[]
+            {
+                "AES-OCB", "AES-SIV", "CHACHA20", "CHACHA20-POLY1305", "XCHACHA20-POLY1305",
+                "HC-128", "HC-256", "RABBIT", "XSALSA20", "RSAPKCS1V15", "RSA-PKCS1V15"
+            })
+            {
+                Assert.Throws<SecurityPolicyException>(() => compliance.ValidateSymmetric(blocked));
+            }
+            Assert.Throws<SecurityPolicyException>(() => compliance.ValidateKdf("ARGON2"));
+            Assert.Throws<SecurityPolicyException>(() => compliance.ValidateKdf("ARGON2ID"));
+            Assert.Throws<SecurityPolicyException>(() => compliance.ValidateSignature("RSAPKCS1V15"));
+
+            // FIPS-approved must stay allowed
+            foreach (var allowed in new[] { "AES-GCM", "AES-CCM", "AES-CBC", "AES-128", "AES-256" })
+            {
+                Assert.Null(Record.Exception(() => compliance.ValidateSymmetric(allowed)));
+            }
+            foreach (var allowed in new[] { "SHA-256", "SHA-384", "SHA-512" })
+            {
+                Assert.Null(Record.Exception(() => compliance.ValidateHash(allowed)));
+            }
+            Assert.Null(Record.Exception(() => compliance.ValidateKdf("PBKDF2-SHA256")));
+            Assert.Null(Record.Exception(() => compliance.ValidateKdf("HKDF-SHA256")));
+            Assert.Null(Record.Exception(() => compliance.ValidateSignature("RSAPSSSHA256")));
+            Assert.Null(Record.Exception(() => compliance.ValidateSignature("ECDSAP256SHA256")));
+            Assert.Null(Record.Exception(() => compliance.ValidateKeySize("RSA", 2048)));
+        }
+
+        [Theory]
+        [InlineData(SecurityLevel.Strict)]
+        [InlineData(SecurityLevel.Compliance)]
+        [Obsolete]
+        public void HashBuilder_AllowLegacyAlgorithms_CannotOverrideStrictOrCompliance(SecurityLevel level)
+        {
+            using var scope = SecurityPolicy.Override(level);
+            using var builder = HeroCryptBuilder.Hash().AllowLegacyAlgorithms();
+
+            Assert.Throws<SecurityPolicyException>(builder.WithMd5);
+            Assert.Throws<SecurityPolicyException>(builder.WithSha1);
+        }
+
+        [Fact]
+        [Obsolete]
+        public void HashBuilder_AllowLegacyAlgorithms_DoesNotBypassComplianceForBlake2b()
+        {
+            using var scope = SecurityPolicy.ComplianceScope();
+            using var builder = HeroCryptBuilder.Hash().AllowLegacyAlgorithms().WithBlake2b256();
+
+            Assert.Throws<SecurityPolicyException>(() => builder.ComputeHash([1, 2, 3]));
+        }
+
+        [Fact]
+        public void Builders_EvaluateCurrentPolicyDynamically_NotAtConstruction()
+        {
+            using var keySource = Ed25519Builder.Create(SecurityPolicyOptions.Testing);
+            var (privateKey, publicKey) = keySource.GenerateKeyPair();
+            var message = new byte[] { 1, 2, 3 };
+            var signature = keySource.WithPrivateKey(privateKey).WithMessage(message).Sign();
+
+            using var hasher = HeroCryptBuilder.Hash().WithBlake2b256();
+            using var signer = HeroCryptBuilder.Sign().WithEd25519().WithPrivateKey(privateKey);
+            using var verifier = HeroCryptBuilder.Verify().WithEd25519().WithPublicKey(publicKey).WithSignature(signature);
+            using var kdf = HeroCryptBuilder.DeriveKey().WithArgon2id().WithPassword("pw").WithSalt(new byte[16]);
+
+            using (SecurityPolicy.ComplianceScope())
+            {
+                Assert.Throws<SecurityPolicyException>(() => hasher.ComputeHash(message));
+                Assert.Throws<SecurityPolicyException>(() => signer.Sign(message));
+                Assert.Throws<SecurityPolicyException>(() => verifier.Verify(message));
+                Assert.Throws<SecurityPolicyException>(kdf.DeriveKey);
+            }
+
+            // Outside the scope, Standard policy applies again
+            Assert.Equal(32, hasher.ComputeHash(message).Length);
+            Assert.Equal(64, signer.Sign(message).Length);
+            Assert.True(verifier.Verify(message));
+        }
     }
 }
 

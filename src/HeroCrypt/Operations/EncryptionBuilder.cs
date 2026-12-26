@@ -630,7 +630,7 @@ public sealed class EncryptionBuilder : IDisposable
             var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
 
             // Only allow deterministic mode for AES-SIV (designed for it) or when security policy permits
-            if (algorithm != EncryptionAlgorithm.AesSiv && !effectivePolicy.AllowDeterministicNonSiv)
+            if (algorithm != EncryptionAlgorithm.AesSiv && !effectivePolicy.IsDeterministicNonSivAllowed)
             {
                 throw new InvalidOperationException(
                     $"Deterministic mode is only allowed for AES-SIV or when security policy permits. " +
@@ -669,7 +669,7 @@ public sealed class EncryptionBuilder : IDisposable
                 InputValidator.ValidateByteArray(nonce, nameof(nonce), allowEmpty: true);
 
             var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
-            if (deterministicMode && algorithm != EncryptionAlgorithm.AesSiv && !effectivePolicy.AllowDeterministicNonSiv)
+            if (deterministicMode && algorithm != EncryptionAlgorithm.AesSiv && !effectivePolicy.IsDeterministicNonSivAllowed)
                 throw new InvalidOperationException("Deterministic mode is not permitted by the current security policy.");
 
             var aad = associatedData ?? [];
@@ -737,7 +737,13 @@ public sealed class EncryptionBuilder : IDisposable
 
     private EncryptionResult EncryptAesCcm(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> key, ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> aad, bool deterministicMode)
     {
-        var effectivePolicy = securityPolicy ?? SecurityPolicy.CurrentPolicy;
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+        effectivePolicy.ValidateSymmetric("AES-CCM");
+        if (key.Length is 16 or 24 or 32)
+        {
+            effectivePolicy.ValidateKeySize("AES-CCM", key.Length * 8);
+        }
+
         var result = new AesCcmCore(effectivePolicy).Encrypt(plaintext, key, nonce, aad, deterministicMode: deterministicMode);
 
         return new EncryptionResult
@@ -749,7 +755,7 @@ public sealed class EncryptionBuilder : IDisposable
 
     private EncryptionResult EncryptAesOcb(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> key, ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> aad, bool deterministicMode)
     {
-        var effectivePolicy = securityPolicy ?? SecurityPolicy.CurrentPolicy;
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
         var result = new AesOcbCore(effectivePolicy).Encrypt(plaintext, key, nonce, aad, deterministicMode);
 
         return new EncryptionResult
@@ -761,7 +767,13 @@ public sealed class EncryptionBuilder : IDisposable
 
     private EncryptionResult EncryptAesSiv(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> key, ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> aad, bool deterministicMode)
     {
-        var effectivePolicy = securityPolicy ?? SecurityPolicy.CurrentPolicy;
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+        effectivePolicy.ValidateSymmetric("AES-SIV");
+        if (key.Length is 32 or 48 or 64)
+        {
+            effectivePolicy.ValidateKeySize("AES-SIV", key.Length * 4);
+        }
+
         var result = new AesSivCore(effectivePolicy).Encrypt(plaintext, key, nonce, aad, deterministicMode);
 
         return new EncryptionResult
@@ -828,10 +840,17 @@ public sealed class EncryptionBuilder : IDisposable
         throw new PlatformNotSupportedException("X25519 hybrid encryption is not supported on .NET Standard 2.0.");
     }
 #else
-    private static EncryptionResult EncryptRsa(byte[] plaintext, byte[] publicKeyBytes, RSAEncryptionPadding padding)
+    private EncryptionResult EncryptRsa(byte[] plaintext, byte[] publicKeyBytes, RSAEncryptionPadding padding)
     {
+        var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
+        if (padding == RSAEncryptionPadding.Pkcs1)
+        {
+            effectivePolicy.ValidateSymmetric("RSA-PKCS1V15");
+        }
+
         using var rsa = RSA.Create();
         rsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out _);
+        effectivePolicy.ValidateKeySize("RSA", rsa.KeySize);
 
         var ciphertext = rsa.Encrypt(plaintext, padding);
 

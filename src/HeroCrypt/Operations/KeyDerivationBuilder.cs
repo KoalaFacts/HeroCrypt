@@ -64,7 +64,7 @@ public sealed class KeyDerivationBuilder : IDisposable
     private byte[]? salt;
     private byte[]? info;
     private int outputLength = 32;
-    private SecurityPolicyOptions securityPolicy = SecurityPolicy.CurrentPolicy;
+    private SecurityPolicyOptions? securityPolicy;
     private bool disposed;
 
     private void ThrowIfDisposed()
@@ -594,50 +594,52 @@ public sealed class KeyDerivationBuilder : IDisposable
                 throw new InvalidOperationException("Salt must be set using WithSalt()");
             }
 
-            InputValidator.ValidateByteArray(password, nameof(password));
-            InputValidator.ValidateByteArray(salt, nameof(salt));
+            InputValidator.ValidateByteArray(password, nameof(password), allowEmpty: true);
+            InputValidator.ValidateByteArray(salt, nameof(salt), allowEmpty: true);
+
+            var effectivePolicy = SecurityPolicy.GetEffective(securityPolicy);
 
             return algorithm switch
             {
                 // Password Hashing KDFs (Memory-hard)
-                KeyDerivationAlgorithm.Argon2id => new Argon2Core(securityPolicy).Hash(
+                KeyDerivationAlgorithm.Argon2id => new Argon2Core(effectivePolicy).Hash(
                     password, salt, DefaultArgon2Iterations, DefaultArgon2MemoryKiB,
                     DefaultArgon2Parallelism, outputLength, Argon2Type.Argon2id),
-                KeyDerivationAlgorithm.Argon2d => new Argon2Core(securityPolicy).Hash(
+                KeyDerivationAlgorithm.Argon2d => new Argon2Core(effectivePolicy).Hash(
                     password, salt, DefaultArgon2Iterations, DefaultArgon2MemoryKiB,
                     DefaultArgon2Parallelism, outputLength, Argon2Type.Argon2d),
-                KeyDerivationAlgorithm.Argon2i => new Argon2Core(securityPolicy).Hash(
+                KeyDerivationAlgorithm.Argon2i => new Argon2Core(effectivePolicy).Hash(
                     password, salt, DefaultArgon2Iterations, DefaultArgon2MemoryKiB,
                     DefaultArgon2Parallelism, outputLength, Argon2Type.Argon2i),
-                KeyDerivationAlgorithm.Scrypt => new ScryptCore(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.Scrypt => new ScryptCore(effectivePolicy).DeriveKey(
                     password, salt, DefaultScryptN, DefaultScryptR, DefaultScryptP, outputLength),
 #if !NETSTANDARD
                 KeyDerivationAlgorithm.BalloonSha256 => BalloonHashing.Hash(
-                    password, salt, securityPolicy, DefaultBalloonSpaceCost, DefaultBalloonTimeCost, outputLength, HashAlgorithmName.SHA256),
+                    password, salt, effectivePolicy, DefaultBalloonSpaceCost, DefaultBalloonTimeCost, outputLength, HashAlgorithmName.SHA256),
                 KeyDerivationAlgorithm.BalloonSha512 => BalloonHashing.Hash(
-                    password, salt, securityPolicy, DefaultBalloonSpaceCost, DefaultBalloonTimeCost, outputLength, HashAlgorithmName.SHA512),
+                    password, salt, effectivePolicy, DefaultBalloonSpaceCost, DefaultBalloonTimeCost, outputLength, HashAlgorithmName.SHA512),
 #endif
                 KeyDerivationAlgorithm.Bcrypt => throw new NotImplementedException(
                     "Bcrypt is not yet implemented. Use Argon2id or Scrypt as recommended alternatives."),
 
                 // Password-Based KDFs (Iterative)
-                KeyDerivationAlgorithm.Pbkdf2Sha256 => new Pbkdf2Core(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.Pbkdf2Sha256 => new Pbkdf2Core(effectivePolicy).DeriveKey(
                     password, salt, DefaultPbkdf2Iterations, outputLength, HashAlgorithmName.SHA256),
-                KeyDerivationAlgorithm.Pbkdf2Sha512 => new Pbkdf2Core(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.Pbkdf2Sha512 => new Pbkdf2Core(effectivePolicy).DeriveKey(
                     password, salt, DefaultPbkdf2Iterations, outputLength, HashAlgorithmName.SHA512),
-                KeyDerivationAlgorithm.Pbkdf2Sha384 => new Pbkdf2Core(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.Pbkdf2Sha384 => new Pbkdf2Core(effectivePolicy).DeriveKey(
                     password, salt, DefaultPbkdf2Iterations, outputLength, HashAlgorithmName.SHA384),
-                KeyDerivationAlgorithm.Pbkdf2Sha1 => new Pbkdf2Core(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.Pbkdf2Sha1 => new Pbkdf2Core(effectivePolicy).DeriveKey(
                     password, salt, DefaultPbkdf2Iterations, outputLength, HashAlgorithmName.SHA1),
 
                 // Key Expansion KDFs (Fast)
-                KeyDerivationAlgorithm.HkdfSha256 => new HkdfCore(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.HkdfSha256 => new HkdfCore(effectivePolicy).DeriveKey(
                     password, salt, info ?? [], outputLength, HashAlgorithmName.SHA256),
-                KeyDerivationAlgorithm.HkdfSha512 => new HkdfCore(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.HkdfSha512 => new HkdfCore(effectivePolicy).DeriveKey(
                     password, salt, info ?? [], outputLength, HashAlgorithmName.SHA512),
-                KeyDerivationAlgorithm.HkdfSha384 => new HkdfCore(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.HkdfSha384 => new HkdfCore(effectivePolicy).DeriveKey(
                     password, salt, info ?? [], outputLength, HashAlgorithmName.SHA384),
-                KeyDerivationAlgorithm.HkdfSha1 => new HkdfCore(securityPolicy).DeriveKey(
+                KeyDerivationAlgorithm.HkdfSha1 => new HkdfCore(effectivePolicy).DeriveKey(
                     password, salt, info ?? [], outputLength, HashAlgorithmName.SHA1),
 
                 _ => throw new NotSupportedException($"Algorithm {algorithm} is not supported")

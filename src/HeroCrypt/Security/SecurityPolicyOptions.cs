@@ -33,6 +33,111 @@ public sealed record SecurityPolicyOptions(
     SecurityLevel Level = SecurityLevel.Standard,
     bool AllowDeterministicNonSiv = false)
 {
+    private static readonly HashSet<string> BrokenSymmetricAlgorithms = new(StringComparer.Ordinal)
+    {
+        "DES", "RC4"
+    };
+
+    private static readonly HashSet<string> DeprecatedSymmetricAlgorithms = new(StringComparer.Ordinal)
+    {
+        "3DES", "TRIPLEDES", "DES-EDE", "BLOWFISH", "CAST5", "IDEA"
+    };
+
+    private static readonly HashSet<string> StrictBlockedSymmetricAlgorithms = new(StringComparer.Ordinal)
+    {
+        // Non-AEAD block cipher modes
+        "AES-ECB", "AESECB", "ECB",
+        "AES-CBC", "AESCBC", "CBC",
+        "AES-CFB", "AESCFB", "CFB",
+        "AES-CTR", "AESCTR", "CTR",
+        // Unauthenticated / legacy stream ciphers
+        "CHACHA20",
+        "HC-128", "HC128",
+        "HC-256", "HC256",
+        "RABBIT",
+        "XSALSA20",
+        // Sub-256-bit symmetric keys
+        "AES-128", "AES128",
+        "AES-192", "AES192",
+        "CAMELLIA-128", "CAMELLIA-192",
+        // Legacy RSA padding
+        "RSAPKCS1V15", "RSA-PKCS1V15", "RSA-PKCS1-V1.5", "RSA-PKCS1"
+    };
+
+    private static readonly HashSet<string> NonFipsSymmetricAlgorithms = new(StringComparer.Ordinal)
+    {
+        "CHACHA20", "CHACHA20-POLY1305", "CHACHA20POLY1305",
+        "XCHACHA20-POLY1305", "XCHACHA20POLY1305",
+        "AES-OCB", "AESOCB",
+        "AES-SIV", "AESSIV",
+        "AES-GCM-SIV", "AESGCMSIV",
+        "TWOFISH", "CAMELLIA", "CAMELLIA-128", "CAMELLIA-192", "CAMELLIA-256",
+        "HC-128", "HC128",
+        "HC-256", "HC256",
+        "RABBIT",
+        "XSALSA20",
+        "RSAPKCS1V15", "RSA-PKCS1V15", "RSA-PKCS1-V1.5", "RSA-PKCS1"
+    };
+
+    private static readonly HashSet<string> StrictBlockedHashAlgorithms = new(StringComparer.Ordinal)
+    {
+        "RIPEMD-160", "RIPEMD160",
+        "SHA-224", "SHA224"
+    };
+
+    private static readonly HashSet<string> NonFipsHashAlgorithms = new(StringComparer.Ordinal)
+    {
+        "BLAKE2B", "BLAKE2S", "BLAKE3",
+        "RIPEMD-160", "RIPEMD160"
+    };
+
+    private static readonly HashSet<string> StandardBlockedKdfAlgorithms = new(StringComparer.Ordinal)
+    {
+        "PBKDF2-SHA1", "HKDF-SHA1"
+    };
+
+    private static readonly HashSet<string> StrictBlockedKdfAlgorithms = new(StringComparer.Ordinal)
+    {
+        "BCRYPT", "ARGON2D"
+    };
+
+    private static readonly HashSet<string> NonFipsKdfAlgorithms = new(StringComparer.Ordinal)
+    {
+        "ARGON2", "ARGON2ID", "ARGON2I", "ARGON2D",
+        "SCRYPT", "BCRYPT",
+        "BALLOON", "BALLOON-SHA256", "BALLOON-SHA512"
+    };
+
+    private static readonly HashSet<string> StandardBlockedSignatureAlgorithms = new(StringComparer.Ordinal)
+    {
+        "HMACSHA1", "HMAC-SHA1"
+    };
+
+    private static readonly HashSet<string> StrictBlockedSignatureAlgorithms = new(StringComparer.Ordinal)
+    {
+        "RSAPKCS1V15", "RSA-PKCS1V15", "RSA-PKCS1-V1.5", "RSA-PKCS1",
+        "RSASHA256", "RSASHA384", "RSASHA512",
+        "RSA-SHA256", "RSA-SHA384", "RSA-SHA512"
+    };
+
+    private static readonly HashSet<string> NonFipsSignatureAlgorithms = new(StringComparer.Ordinal)
+    {
+        "ED25519", "ED448", "XEDDSA",
+        "SECP256K1",
+        "RSAPKCS1V15", "RSA-PKCS1V15", "RSA-PKCS1-V1.5", "RSA-PKCS1"
+    };
+
+    private static readonly HashSet<string> NonFipsKeyAgreementAlgorithms = new(StringComparer.Ordinal)
+    {
+        "X25519", "X448", "CURVE25519"
+    };
+
+    /// <summary>
+    /// Gets whether deterministic mode with non-SIV algorithms is effectively permitted.
+    /// Always <c>false</c> at <see cref="SecurityLevel.Strict"/> and <see cref="SecurityLevel.Compliance"/>.
+    /// </summary>
+    internal bool IsDeterministicNonSivAllowed => AllowDeterministicNonSiv && Level < SecurityLevel.Strict;
+
     /// <summary>
     /// Gets resource limits for OpenPGP Argon2 S2K. These apply at every security level.
     /// </summary>
@@ -126,6 +231,44 @@ public sealed record SecurityPolicyOptions(
     public void ValidateKeyAgreement(string algorithm) => Validate(algorithm, AlgorithmCategory.KeyAgreement);
 
     /// <summary>
+    /// Validates that a key size satisfies the minimum requirement of this security policy.
+    /// </summary>
+    /// <param name="algorithm">The algorithm name (e.g., "AES-GCM", "RSA").</param>
+    /// <param name="keySizeBits">The effective security key size in bits.</param>
+    /// <exception cref="SecurityPolicyException">If the key size is below the policy minimum.</exception>
+    public void ValidateKeySize(string algorithm, int keySizeBits)
+    {
+        if (Level == SecurityLevel.None)
+        {
+            return;
+        }
+
+        var normalizedAlgorithm = algorithm.ToUpperInvariant();
+        if (normalizedAlgorithm.StartsWith("RSA", StringComparison.Ordinal))
+        {
+            var minRsaBits = Level == SecurityLevel.Strict ? 3072 : 2048;
+            if (keySizeBits < minRsaBits)
+            {
+                throw new SecurityPolicyException(
+                    $"{algorithm}-{keySizeBits}",
+                    $"RSA-{minRsaBits}",
+                    $"RSA key size {keySizeBits} bits is below the minimum {minRsaBits} bits required by {Level} policy",
+                    Level);
+            }
+            return;
+        }
+
+        if (Level == SecurityLevel.Strict && keySizeBits < 256)
+        {
+            throw new SecurityPolicyException(
+                $"{algorithm}-{keySizeBits}",
+                $"{algorithm}-256",
+                $"Symmetric key size {keySizeBits} bits is below the minimum 256 bits required by Strict policy",
+                Level);
+        }
+    }
+
+    /// <summary>
     /// Validates an OpenPGP symmetric algorithm by ID.
     /// </summary>
     public void ValidateOpenPgpSymmetric(byte algorithmId)
@@ -160,36 +303,27 @@ public sealed record SecurityPolicyOptions(
     private (bool IsAllowed, string Alternative, string Reason) CheckSymmetricAlgorithm(string algorithm)
     {
         // Always blocked (broken)
-        var brokenAlgorithms = new HashSet<string> { "DES", "RC4" };
-        if (brokenAlgorithms.Contains(algorithm))
+        if (BrokenSymmetricAlgorithms.Contains(algorithm))
         {
             return (false, "AES-256", $"{algorithm} is cryptographically broken");
         }
 
         // Blocked at Standard+ (deprecated 64-bit block ciphers)
-        if (Level >= SecurityLevel.Standard)
+        if (Level >= SecurityLevel.Standard && DeprecatedSymmetricAlgorithms.Contains(algorithm))
         {
-            var deprecatedAlgorithms = new HashSet<string> { "3DES", "TRIPLEDES", "DES-EDE", "BLOWFISH", "CAST5", "IDEA" };
-            if (deprecatedAlgorithms.Contains(algorithm))
-            {
-                return (false, "AES-256", $"{algorithm} has 64-bit block size (vulnerable to birthday attacks)");
-            }
+            return (false, "AES-256", $"{algorithm} has 64-bit block size (vulnerable to birthday attacks)");
         }
 
-        // Blocked at FIPS (non-FIPS approved)
-        if (Level == SecurityLevel.Compliance)
+        // Blocked at Strict only (require AEAD and >=256-bit symmetric keys; FIPS Compliance handles its own list)
+        if (Level == SecurityLevel.Strict && StrictBlockedSymmetricAlgorithms.Contains(algorithm))
         {
-            var nonFipsAlgorithms = new HashSet<string>
-            {
-                "CHACHA20", "CHACHA20-POLY1305", "XCHACHA20-POLY1305",
-                "AES-OCB", "AES-SIV", "AES-GCM-SIV",
-                "TWOFISH", "CAMELLIA", "CAMELLIA-128", "CAMELLIA-192", "CAMELLIA-256"
-            };
+            return (false, "AES-256-GCM", $"{algorithm} is not permitted under Strict policy (requires AEAD and >=256-bit keys)");
+        }
 
-            if (nonFipsAlgorithms.Contains(algorithm))
-            {
-                return (false, "AES-GCM", $"{algorithm} is not FIPS-approved");
-            }
+        // Blocked at FIPS Compliance (non-FIPS approved)
+        if (Level == SecurityLevel.Compliance && NonFipsSymmetricAlgorithms.Contains(algorithm))
+        {
+            return (false, "AES-GCM", $"{algorithm} is not FIPS-approved");
         }
 
         return (true, string.Empty, string.Empty);
@@ -204,27 +338,21 @@ public sealed record SecurityPolicyOptions(
         }
 
         // Blocked at Standard+ (deprecated)
-        if (Level >= SecurityLevel.Standard)
+        if (Level >= SecurityLevel.Standard && algorithm is "SHA1" or "SHA-1")
         {
-            if (algorithm is "SHA1" or "SHA-1")
-            {
-                return (false, "SHA-256", "SHA-1 has practical collision attacks (SHAttered)");
-            }
+            return (false, "SHA-256", "SHA-1 has practical collision attacks (SHAttered)");
         }
 
-        // Blocked at FIPS (non-FIPS approved)
-        if (Level == SecurityLevel.Compliance)
+        // Blocked at Strict (weaker or legacy hash lengths/algorithms)
+        if (Level == SecurityLevel.Strict && StrictBlockedHashAlgorithms.Contains(algorithm))
         {
-            var nonFipsAlgorithms = new HashSet<string>
-            {
-                "BLAKE2B", "BLAKE2S", "BLAKE3",
-                "RIPEMD-160", "RIPEMD160"
-            };
+            return (false, "SHA-256", $"{algorithm} is not permitted under Strict policy");
+        }
 
-            if (nonFipsAlgorithms.Contains(algorithm))
-            {
-                return (false, "SHA-256", $"{algorithm} is not FIPS-approved");
-            }
+        // Blocked at FIPS Compliance (non-FIPS approved)
+        if (Level == SecurityLevel.Compliance && NonFipsHashAlgorithms.Contains(algorithm))
+        {
+            return (false, "SHA-256", $"{algorithm} is not FIPS-approved");
         }
 
         return (true, string.Empty, string.Empty);
@@ -233,25 +361,21 @@ public sealed record SecurityPolicyOptions(
     private (bool IsAllowed, string Alternative, string Reason) CheckKdfAlgorithm(string algorithm)
     {
         // Blocked at Standard+ (uses SHA-1)
-        if (Level >= SecurityLevel.Standard && algorithm == "PBKDF2-SHA1")
+        if (Level >= SecurityLevel.Standard && StandardBlockedKdfAlgorithms.Contains(algorithm))
         {
-            return (false, "PBKDF2-SHA256", "PBKDF2-SHA1 uses deprecated SHA-1");
+            return (false, "PBKDF2-SHA256", $"{algorithm} uses deprecated SHA-1");
         }
 
-        // Blocked at FIPS (non-FIPS approved)
-        if (Level == SecurityLevel.Compliance)
+        // Blocked at Strict
+        if (Level == SecurityLevel.Strict && StrictBlockedKdfAlgorithms.Contains(algorithm))
         {
-            var nonFipsAlgorithms = new HashSet<string>
-            {
-                "ARGON2", "ARGON2ID", "ARGON2I", "ARGON2D",
-                "SCRYPT", "BCRYPT",
-                "BALLOON", "BALLOON-SHA256", "BALLOON-SHA512"
-            };
+            return (false, "ARGON2ID", $"{algorithm} is not permitted under Strict policy");
+        }
 
-            if (nonFipsAlgorithms.Contains(algorithm))
-            {
-                return (false, "PBKDF2-SHA256 (600,000+ iterations)", $"{algorithm} is not FIPS-approved");
-            }
+        // Blocked at FIPS Compliance (non-FIPS approved)
+        if (Level == SecurityLevel.Compliance && NonFipsKdfAlgorithms.Contains(algorithm))
+        {
+            return (false, "PBKDF2-SHA256 (600,000+ iterations)", $"{algorithm} is not FIPS-approved");
         }
 
         return (true, string.Empty, string.Empty);
@@ -259,7 +383,19 @@ public sealed record SecurityPolicyOptions(
 
     private (bool IsAllowed, string Alternative, string Reason) CheckSignatureAlgorithm(string algorithm)
     {
-        // Blocked at FIPS (non-FIPS approved)
+        // Blocked at Standard+ (uses SHA-1)
+        if (Level >= SecurityLevel.Standard && StandardBlockedSignatureAlgorithms.Contains(algorithm))
+        {
+            return (false, "HMAC-SHA256", $"{algorithm} uses deprecated SHA-1");
+        }
+
+        // Blocked at Strict (avoid PKCS#1 v1.5 in favor of PSS)
+        if (Level == SecurityLevel.Strict && StrictBlockedSignatureAlgorithms.Contains(algorithm))
+        {
+            return (false, "RSA-PSS or ECDSA-P256", $"{algorithm} is not permitted under Strict policy");
+        }
+
+        // Blocked at FIPS Compliance (non-FIPS approved)
         if (Level == SecurityLevel.Compliance)
         {
             if (algorithm == "POLY1305")
@@ -267,13 +403,7 @@ public sealed record SecurityPolicyOptions(
                 return (false, "HMAC-SHA256 or AES-CMAC", "POLY1305 is not FIPS-approved");
             }
 
-            var nonFipsAlgorithms = new HashSet<string>
-            {
-                "ED25519", "ED448", "XEDDSA",
-                "SECP256K1"
-            };
-
-            if (nonFipsAlgorithms.Contains(algorithm))
+            if (NonFipsSignatureAlgorithms.Contains(algorithm))
             {
                 return (false, "ECDSA-P256 or RSA-PSS", $"{algorithm} is not FIPS-approved");
             }
@@ -284,18 +414,10 @@ public sealed record SecurityPolicyOptions(
 
     private (bool IsAllowed, string Alternative, string Reason) CheckKeyAgreementAlgorithm(string algorithm)
     {
-        // Blocked at FIPS (non-FIPS approved)
-        if (Level == SecurityLevel.Compliance)
+        // Blocked at FIPS Compliance (non-FIPS approved)
+        if (Level == SecurityLevel.Compliance && NonFipsKeyAgreementAlgorithms.Contains(algorithm))
         {
-            var nonFipsAlgorithms = new HashSet<string>
-            {
-                "X25519", "X448", "CURVE25519"
-            };
-
-            if (nonFipsAlgorithms.Contains(algorithm))
-            {
-                return (false, "ECDH-P256 or ECDH-P384", $"{algorithm} is not FIPS-approved");
-            }
+            return (false, "ECDH-P256 or ECDH-P384", $"{algorithm} is not FIPS-approved");
         }
 
         return (true, string.Empty, string.Empty);

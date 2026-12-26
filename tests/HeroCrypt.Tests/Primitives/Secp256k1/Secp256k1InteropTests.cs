@@ -60,14 +60,16 @@ public class Secp256k1InteropTests
     }
 
     [Fact]
-    public void Verify_AcceptsBothStandardSRepresentations()
+    public void Verify_RejectsHighSMalleableSignature()
     {
         var key = Scalar(BigInteger.One);
-        var hash = SHA256.HashData("high-S interoperability"u8);
+        var hash = SHA256.HashData("high-S malleability"u8);
         var signature = core.Sign(hash, key);
+        Assert.True(core.Verify(hash, signature, core.DerivePublicKey(key)));
+
         var highS = Domain.N.Subtract(new BigInteger(1, signature.AsSpan(32).ToArray()));
         Scalar(highS).CopyTo(signature, 32);
-        Assert.True(core.Verify(hash, signature, core.DerivePublicKey(key)));
+        Assert.False(core.Verify(hash, signature, core.DerivePublicKey(key)));
     }
 
     [Fact]
@@ -137,7 +139,21 @@ public class Secp256k1InteropTests
         var signature = core.Sign(hash, key);
         var publicKey = core.DerivePublicKey(key);
         publicKey[0] = prefix;
-        Assert.Throws<ArgumentException>(() => core.Verify(hash, signature, publicKey));
+        Assert.False(core.Verify(hash, signature, publicKey));
+    }
+
+    [Fact]
+    public void Verify_MalformedPublicKeys_ReturnsFalse()
+    {
+        var key = Scalar(BigInteger.One);
+        var hash = new byte[32];
+        var signature = core.Sign(hash, key);
+        var fieldPrime = Convert.FromHexString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F");
+
+        Assert.False(core.Verify(hash, signature, new byte[10]));
+        Assert.False(core.Verify(hash, signature, new byte[33]));
+        Assert.False(core.Verify(hash, signature, [2, .. fieldPrime]));
+        Assert.False(core.Verify(hash, signature, [4, .. new byte[64]]));
     }
 
     [Theory]

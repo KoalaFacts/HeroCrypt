@@ -269,7 +269,8 @@ internal sealed partial class Ed25519Impl
     }
 
     /// <summary>
-    /// Verifies an Ed25519 signature.
+    /// Verifies an Ed25519 signature with strict RFC 8032 canonical checks
+    /// and small-order rejection for both the public key and R point.
     /// </summary>
     /// <param name="m">The original message.</param>
     /// <param name="sm">The 64-byte signature to verify.</param>
@@ -277,42 +278,140 @@ internal sealed partial class Ed25519Impl
     /// <returns>True if the signature is valid; otherwise, false.</returns>
     public bool Verify(byte[] m, byte[] sm, byte[] pk)
     {
+        if (pk.Length != 32 || sm.Length != 64)
+        {
+            return false;
+        }
+
+        // Enforce canonical y < p encodings for both A and R, and canonical 0 <= S < L.
+        var rSpan = sm.AsSpan(0, 32);
+        var sSpan = sm.AsSpan(32, 32);
+        if (!XEdCanonical(pk, signBit: true) || !XEdCanonical(rSpan, signBit: true) || !IsScalarLessThanL(sSpan))
+        {
+            return false;
+        }
+
         var t = new byte[32];
-        var p = new long[4][];
-        var q = new long[4][];
+        var xBytes = new byte[32];
+        byte[] rBytes = [];
+        byte[] sBytes = [];
+        byte[] fullm = [];
+        byte[] h = [];
+        long[][] p = [];
+        long[][] q = [];
+        long[][] rPoint = [];
 
-        for (var i = 0; i < 4; i++)
+        try
         {
-            p[i] = new long[16];
-            q[i] = new long[16];
-        }
+            p = NewXEdPoint();
+            q = NewXEdPoint();
+            rPoint = NewXEdPoint();
+            rBytes = rSpan.ToArray();
 
-        if (!Unpackneg(q, pk))
+            if (!Unpackneg(q, pk) || !Unpackneg(rPoint, rBytes))
+            {
+                return false;
+            }
+
+            // Reject non-canonical sign-bit=1 encodings of points with x == 0.
+            Pack25519(xBytes, q[0]);
+            if ((pk[31] & 128) != 0 && IsAllZero32(xBytes))
+            {
+                return false;
+            }
+
+            Pack25519(xBytes, rPoint[0]);
+            if ((rBytes[31] & 128) != 0 && IsAllZero32(xBytes))
+            {
+                return false;
+            }
+
+            // Reject small-order public keys A (q holds -A, same order) and R points (8*P == O).
+            if (IsSmallOrder(q) || IsSmallOrder(rPoint))
+            {
+                return false;
+            }
+
+            // Reconstruct message for hashing
+            var mlen = m.Length;
+            fullm = new byte[64 + mlen];
+            Array.Copy(sm, 0, fullm, 0, 32);  // R
+            Array.Copy(pk, 0, fullm, 32, 32); // A
+            Array.Copy(m, 0, fullm, 64, mlen);
+
+            h = Sha512(fullm);
+            Reduce(h);
+
+            sBytes = sSpan.ToArray();
+            Scalarmult(p, q, h);
+            Scalarbase(q, sBytes);
+            Add(p, q);
+            Pack(t, p);
+
+            return SecureMemoryOperations.ConstantTimeEquals(rSpan, t);
+        }
+        finally
         {
-            return false;
+            ClearArray(t);
+            ClearArray(xBytes);
+            ClearArray(rBytes);
+            ClearArray(sBytes);
+            ClearArray(fullm);
+            ClearArray(h);
+            ClearXEdPoint(p);
+            ClearXEdPoint(q);
+            ClearXEdPoint(rPoint);
         }
+    }
 
-        // Reconstruct message for hashing
-        var mlen = m.Length;
-        var fullm = new byte[64 + mlen];
-        Array.Copy(sm, 0, fullm, 0, 32);  // R
-        Array.Copy(pk, 0, fullm, 32, 32); // A
-        Array.Copy(m, 0, fullm, 64, mlen);
-
-        var h = Sha512(fullm);
-        Reduce(h);
-
-        Scalarmult(p, q, h);
-        Scalarbase(q, sm.AsSpan(32, 32).ToArray());
-        Add(p, q);
-        Pack(t, p);
-
-        if (!SecureMemoryOperations.ConstantTimeEquals(sm.AsSpan(0, 32), t))
+    private static bool IsScalarLessThanL(ReadOnlySpan<byte> s)
+    {
+        for (var i = 31; i >= 0; i--)
         {
-            return false;
+            if (s[i] < L[i])
+            {
+                return true;
+            }
+            if (s[i] > L[i])
+            {
+                return false;
+            }
         }
+        return false;
+    }
 
-        return true;
+    private static bool IsAllZero32(ReadOnlySpan<byte> bytes)
+    {
+        var acc = 0;
+        for (var i = 0; i < 32; i++)
+        {
+            acc |= bytes[i];
+        }
+        return acc == 0;
+    }
+
+    private bool IsSmallOrder(long[][] point)
+    {
+        long[][] doubled = [];
+        try
+        {
+            doubled = NewXEdPoint();
+            for (var i = 0; i < 4; i++)
+            {
+                Set25519(doubled[i], point[i]);
+            }
+
+            // Compute 8*P; if it equals the neutral element (0, 1) (x == 0 && y == z), P has small order.
+            Add(doubled, doubled);
+            Add(doubled, doubled);
+            Add(doubled, doubled);
+
+            return Neq25519(doubled[0], Gf0()) && Neq25519(doubled[1], doubled[2]);
+        }
+        finally
+        {
+            ClearXEdPoint(doubled);
+        }
     }
 
     private void Set25519(long[] r, long[] a)

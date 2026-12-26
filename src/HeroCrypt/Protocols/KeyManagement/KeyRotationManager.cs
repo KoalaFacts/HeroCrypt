@@ -1,8 +1,9 @@
 using System.Security.Cryptography;
+using HeroCrypt.Polyfills;
 using HeroCrypt.Primitives.Hkdf;
 using HeroCrypt.Security;
 
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
 using LockType = System.Threading.Lock;
 using LockScope = System.Threading.Lock.Scope;
 #else
@@ -23,13 +24,16 @@ public class KeyRotationManager : IDisposable
     private readonly int maxKeys;
     private readonly Func<DateTimeOffset> utcNow;
     private readonly Dictionary<DateTimeOffset, byte[]> activeKeys;
-#if NET9_0_OR_GREATER
+    private bool disposed;
+#if NET10_0_OR_GREATER
     private readonly LockType syncLock = new();
     private LockScope EnterLock() => syncLock.EnterScope();
 #else
     private readonly LockType syncLock = new();
     private LockReleaser EnterLock() => new(syncLock);
 #endif
+
+    private void ThrowIfDisposed() => ArgumentHelper.ThrowIfDisposed(disposed, this);
 
     internal KeyRotationManager(byte[] masterKey, byte[] salt, TimeSpan rotationInterval, int keySize, int maxKeys,
         Func<DateTimeOffset>? utcNow = null)
@@ -53,6 +57,7 @@ public class KeyRotationManager : IDisposable
     public (byte[] Key, DateTimeOffset CreatedAt) GetCurrentKey()
     {
         using var guard = EnterLock();
+        ThrowIfDisposed();
         var now = utcNow();
 
         // Check if we need to rotate
@@ -88,6 +93,7 @@ public class KeyRotationManager : IDisposable
     public (byte[] Key, DateTimeOffset CreatedAt) ForceRotation()
     {
         using var guard = EnterLock();
+        ThrowIfDisposed();
         var now = utcNow();
         RotateKey(now);
         return ((byte[])activeKeys[now].Clone(), now);
@@ -101,6 +107,7 @@ public class KeyRotationManager : IDisposable
     public byte[]? GetKeyByTimestamp(DateTimeOffset timestamp)
     {
         using var guard = EnterLock();
+        ThrowIfDisposed();
         return activeKeys.TryGetValue(timestamp, out var key) ? (byte[])key.Clone() : null;
     }
 
@@ -111,6 +118,7 @@ public class KeyRotationManager : IDisposable
     public Dictionary<DateTimeOffset, byte[]> GetAllActiveKeys()
     {
         using var guard = EnterLock();
+        ThrowIfDisposed();
         var result = new Dictionary<DateTimeOffset, byte[]>(activeKeys.Count);
         foreach (var (timestamp, key) in activeKeys)
         {
@@ -123,7 +131,15 @@ public class KeyRotationManager : IDisposable
     {
         // Derive new key using timestamp as context
         var context = System.Text.Encoding.UTF8.GetBytes($"rotation:{timestamp.Ticks}");
-        var newKey = new HkdfCore(SecurityPolicy.CurrentPolicy).DeriveKey(masterKey, salt, context, keySize, HashAlgorithmName.SHA256);
+        byte[] newKey;
+        try
+        {
+            newKey = new HkdfCore(SecurityPolicy.CurrentPolicy).DeriveKey(masterKey, salt, context, keySize, HashAlgorithmName.SHA256);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(context);
+        }
 
         activeKeys[timestamp] = newKey;
 
@@ -153,6 +169,12 @@ public class KeyRotationManager : IDisposable
     public void Dispose()
     {
         using var guard = EnterLock();
+        if (disposed)
+        {
+            return;
+        }
+
+        disposed = true;
         foreach (var key in activeKeys.Values)
         {
             SecureMemoryOperations.SecureClear(key);

@@ -241,7 +241,7 @@ public class Poly1305CoreTests
         [Fact]
         public void RFC7539_Section252_TestVector()
         {
-            // RFC 7539 Section 2.5.2
+            // RFC 7539 / RFC 8439 Section 2.5.2
             var key = TestHelpers.HexToBytes(
                 "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b");
             var message = System.Text.Encoding.ASCII.GetBytes(
@@ -257,6 +257,70 @@ public class Poly1305CoreTests
 
             // Assert
             CryptoAssertions.AssertBytesEqual(expectedTag, actualTag);
+        }
+
+        [Fact]
+        public void RFC8439_AppendixA3_TestVector1_AllZero()
+        {
+            var key = new byte[32];
+            var message = new byte[64];
+            var expected = new byte[16];
+            var actual = new byte[TAG_SIZE];
+
+            core.ComputeMac(actual, message, key);
+
+            CryptoAssertions.AssertBytesEqual(expected, actual);
+        }
+
+        [Fact]
+        public void RFC8439_AppendixA3_TestVector2_WrapAround()
+        {
+            // RFC 8439 Appendix A.3 Test Vector #2 (tests carry/reduction)
+            var key = TestHelpers.HexToBytes(
+                "0000000000000000000000000000000036e5f6b5c5e06070f0efca96227a863e");
+            var message = System.Text.Encoding.ASCII.GetBytes("Any submission to the IETF intended by the Contributor for publication as all or part of an IETF Internet-Draft or RFC and any statement made within the context of an IETF activity is considered an \"IETF Contribution\". Such statements include oral statements in IETF sessions, as well as written and electronic communications made at any time or place, which are addressed to");
+            var expected = TestHelpers.HexToBytes("36e5f6b5c5e06070f0efca96227a863e");
+            var actual = new byte[TAG_SIZE];
+
+            core.ComputeMac(actual, message, key);
+
+            CryptoAssertions.AssertBytesEqual(expected, actual);
+        }
+
+        [Fact]
+        public void RFC8439_AppendixA3_TestVector4_MultipleBlocks()
+        {
+            // RFC 8439 Appendix A.3 Test Vector #4
+            var key = TestHelpers.HexToBytes(
+                "1c9240a5eb55d38af333888604f6b5f0473917c1402b80099dca5cbc207075c0");
+            var message = System.Text.Encoding.ASCII.GetBytes(
+                "'Twas brillig, and the slithy toves\n" +
+                "Did gyre and gimble in the wabe:\n" +
+                "All mimsy were the borogoves,\n" +
+                "And the mome raths outgrabe.");
+            var expected = TestHelpers.HexToBytes("4541669a7eaaee61e708dc7cbcc5eb62");
+            var actual = new byte[TAG_SIZE];
+
+            core.ComputeMac(actual, message, key);
+
+            CryptoAssertions.AssertBytesEqual(expected, actual);
+        }
+
+        [Fact]
+        public void ComputeMac_ZeroHeapAllocation()
+        {
+            var key = TestHelpers.RandomBytes(KEY_SIZE);
+            var message = TestHelpers.RandomBytes(4096);
+            var tag = new byte[TAG_SIZE];
+
+            // Warmup JIT
+            core.ComputeMac(tag, message, key);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            core.ComputeMac(tag, message, key);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(0, allocated);
         }
     }
 

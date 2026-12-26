@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
 using Lock = System.Threading.Lock;
 using LockScope = System.Threading.Lock.Scope;
 #endif
@@ -51,12 +51,12 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     private readonly RandomNumberGenerator primaryRng;
     private readonly RandomNumberGenerator secondaryRng;
     private readonly Timer healthCheckTimer;
-    private volatile bool disposed;
+    private volatile int disposeState;
     private volatile bool healthCheckPassed = true;
 
     // Entropy pool for additional randomness
     private readonly byte[] entropyPool = new byte[EntropyPoolSize];
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
     private readonly Lock entropyLock = new();
 #else
     private readonly object entropyLock = new();
@@ -65,7 +65,7 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     private long bytesGenerated;
     private DateTime lastHealthCheck = DateTime.UtcNow;
 
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
     private LockScope EnterEntropyLock() => entropyLock.EnterScope();
 #else
     private LockReleaser EnterEntropyLock() => new(entropyLock);
@@ -102,8 +102,10 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     /// <param name="buffer">Buffer to fill with random bytes</param>
     public void GetBytes(byte[] buffer)
     {
-        ThrowIfDisposed();
         InputValidator.ValidateByteArray(buffer, nameof(buffer), allowEmpty: true);
+
+        using var guard = EnterEntropyLock();
+        ThrowIfDisposed();
 
         if (buffer.Length == 0)
         {
@@ -112,7 +114,7 @@ public sealed class SecureRandomNumberGenerator : IDisposable
 
         if (!healthCheckPassed)
         {
-            PerformImmediateHealthCheck();
+            PerformHealthCheckCore();
 
             if (!healthCheckPassed)
             {
@@ -124,7 +126,7 @@ public sealed class SecureRandomNumberGenerator : IDisposable
         primaryRng.GetBytes(buffer);
 
         // XOR with entropy pool for additional security
-        XorWithEntropyPool(buffer);
+        XorWithEntropyPoolUnlocked(buffer);
 
         // Update statistics
         Interlocked.Add(ref bytesGenerated, buffer.Length);
@@ -136,6 +138,7 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     /// <param name="span">Span to fill with random bytes</param>
     public void GetBytes(Span<byte> span)
     {
+        using var guard = EnterEntropyLock();
         ThrowIfDisposed();
 
         if (span.Length == 0)
@@ -145,7 +148,7 @@ public sealed class SecureRandomNumberGenerator : IDisposable
 
         if (!healthCheckPassed)
         {
-            PerformImmediateHealthCheck();
+            PerformHealthCheckCore();
 
             if (!healthCheckPassed)
             {
@@ -158,21 +161,28 @@ public sealed class SecureRandomNumberGenerator : IDisposable
         primaryRng.GetBytes(span);
 
         // XOR with entropy pool for additional security
-        XorWithEntropyPool(span);
+        XorWithEntropyPoolUnlocked(span);
 
         // Update statistics
         Interlocked.Add(ref bytesGenerated, span.Length);
 #else
         // .NET Standard 2.0: Convert span to array
         var buffer = span.ToArray();
-        primaryRng.GetBytes(buffer);
+        try
+        {
+            primaryRng.GetBytes(buffer);
 
-        // XOR with entropy pool for additional security
-        XorWithEntropyPool(buffer);
-        buffer.CopyTo(span);
+            // XOR with entropy pool for additional security
+            XorWithEntropyPoolUnlocked(buffer);
+            buffer.CopyTo(span);
 
-        // Update statistics
-        Interlocked.Add(ref bytesGenerated, span.Length);
+            // Update statistics
+            Interlocked.Add(ref bytesGenerated, span.Length);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(buffer);
+        }
 #endif
     }
 
@@ -233,10 +243,10 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     /// <param name="entropy">Entropy data to add</param>
     public void AddEntropy(byte[] entropy)
     {
-        ThrowIfDisposed();
         InputValidator.ValidateByteArray(entropy, nameof(entropy));
 
         using var guard = EnterEntropyLock();
+        ThrowIfDisposed();
         for (var i = 0; i < entropy.Length; i++)
         {
             entropyPool[entropyIndex] ^= entropy[i];
@@ -298,9 +308,8 @@ public sealed class SecureRandomNumberGenerator : IDisposable
 
     }
 
-    private void XorWithEntropyPool(Span<byte> buffer)
+    private void XorWithEntropyPoolUnlocked(Span<byte> buffer)
     {
-        using var guard = EnterEntropyLock();
         for (var i = 0; i < buffer.Length; i++)
         {
             buffer[i] ^= entropyPool[entropyIndex];
@@ -309,9 +318,8 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     }
 
 #if NETSTANDARD2_0
-    private void XorWithEntropyPool(byte[] buffer)
+    private void XorWithEntropyPoolUnlocked(byte[] buffer)
     {
-        using var guard = EnterEntropyLock();
         for (var i = 0; i < buffer.Length; i++)
         {
             buffer[i] ^= entropyPool[entropyIndex];
@@ -322,17 +330,27 @@ public sealed class SecureRandomNumberGenerator : IDisposable
 
     private void PerformHealthCheck(object? state)
     {
-        if (disposed)
+        if (disposeState != 0)
         {
             return;
         }
 
+        using var guard = EnterEntropyLock();
+        if (disposeState != 0)
+        {
+            return;
+        }
+
+        PerformHealthCheckCore();
+    }
+
+    private void PerformHealthCheckCore()
+    {
+        var testData1 = new byte[1024];
+        var testData2 = new byte[1024];
+
         try
         {
-            // Generate test data
-            var testData1 = new byte[1024];
-            var testData2 = new byte[1024];
-
             primaryRng.GetBytes(testData1);
             secondaryRng.GetBytes(testData2);
 
@@ -368,14 +386,16 @@ public sealed class SecureRandomNumberGenerator : IDisposable
 
             healthCheckPassed = passed;
             lastHealthCheck = DateTime.UtcNow;
-
-            // Clear test data
-            SecureMemoryOperations.SecureClear(testData1);
-            SecureMemoryOperations.SecureClear(testData2);
         }
         catch (CryptographicException)
         {
             healthCheckPassed = false;
+        }
+        finally
+        {
+            // Clear test data even on failure
+            SecureMemoryOperations.SecureClear(testData1);
+            SecureMemoryOperations.SecureClear(testData2);
         }
     }
 
@@ -411,9 +431,9 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     private void ThrowIfDisposed()
     {
 #if !NETSTANDARD
-        ObjectDisposedException.ThrowIf(disposed, nameof(SecureRandomNumberGenerator));
+        ObjectDisposedException.ThrowIf(disposeState != 0, this);
 #else
-        if (disposed)
+        if (disposeState != 0)
         {
             throw new ObjectDisposedException(nameof(SecureRandomNumberGenerator));
         }
@@ -425,20 +445,24 @@ public sealed class SecureRandomNumberGenerator : IDisposable
     /// </summary>
     public void Dispose()
     {
-        if (!disposed)
+        if (Interlocked.Exchange(ref disposeState, 1) != 0)
         {
-            disposed = true;
-
-            healthCheckTimer?.Dispose();
-            primaryRng?.Dispose();
-            secondaryRng?.Dispose();
-
-            // Clear entropy pool
-            using var guard = EnterEntropyLock();
-            SecureMemoryOperations.SecureClear(entropyPool);
-
-
+            return;
         }
+
+        // Wait for any in-flight timer callback to finish OUTSIDE entropyLock to prevent deadlock.
+        using (var timerDone = new ManualResetEvent(false))
+        {
+            if (healthCheckTimer.Dispose(timerDone))
+            {
+                timerDone.WaitOne();
+            }
+        }
+
+        using var guard = EnterEntropyLock();
+        primaryRng.Dispose();
+        secondaryRng.Dispose();
+        SecureMemoryOperations.SecureClear(entropyPool);
     }
 }
 

@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
 using Lock = System.Threading.Lock;
 using LockScope = System.Threading.Lock.Scope;
 #endif
@@ -336,9 +336,9 @@ public static class SecureMemoryOperations
 /// <b>Cross-Framework Compatibility:</b>
 /// </para>
 /// <para>
-/// On .NET 9 and later, this class uses the new <c>System.Threading.Lock</c> type for improved
-/// performance. On earlier frameworks (.NET Standard 2.0, .NET 6/7/8), it uses <c>Monitor</c>-based
-/// locking via the internal <c>LockReleaser</c> helper class. Both mechanisms provide equivalent
+/// On .NET 10 and later, this class uses the <c>System.Threading.Lock</c> type for improved
+/// performance. On earlier frameworks (.NET Standard 2.0/2.1, .NET 8/9), it uses <c>Monitor</c>-based
+/// locking via the internal <c>LockReleaser</c> helper struct to avoid the .NET 9 <c>Lock.Exit</c> issue. Both mechanisms provide equivalent
 /// thread-safety guarantees.
 /// </para>
 /// </remarks>
@@ -366,13 +366,13 @@ public sealed class SecureByteArray : IDisposable
 {
     private byte[] data;
     private bool disposed;
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
     private readonly Lock syncLock = new();
 #else
     private readonly object @lock = new();
 #endif
 
-#if NET9_0_OR_GREATER
+#if NET10_0_OR_GREATER
     private LockScope EnterLock() => syncLock.EnterScope();
 #else
     private LockReleaser EnterLock() => new(@lock);
@@ -589,7 +589,7 @@ public sealed class SecureByteArray : IDisposable
     private void ThrowIfDisposed()
     {
 #if !NETSTANDARD
-        ObjectDisposedException.ThrowIf(disposed, nameof(SecureByteArray));
+        ObjectDisposedException.ThrowIf(disposed, this);
 #else
         if (disposed)
         {

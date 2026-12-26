@@ -86,17 +86,20 @@ public sealed class EcdsaBuilder : IDisposable
 
     /// <summary>
     /// Sets the key parameters for signing or verification operations.
+    /// Defensively copies key buffers so <see cref="Dispose"/> never wipes caller-owned arrays.
     /// </summary>
     /// <param name="parameters">The EC parameters containing the key.</param>
     /// <returns>The builder instance for method chaining.</returns>
     public EcdsaBuilder WithKeyParameters(ECParameters parameters)
     {
-        keyParameters = parameters;
+        ClearKeyParameters();
+        keyParameters = CloneECParameters(parameters);
         return this;
     }
 
     /// <summary>
     /// Sets the key from raw components (OpenPGP format).
+    /// Defensively copies key buffers so <see cref="Dispose"/> never wipes caller-owned arrays.
     /// </summary>
     /// <param name="d">The private key scalar (optional, null for public key only).</param>
     /// <param name="x">The public key X coordinate.</param>
@@ -107,12 +110,21 @@ public sealed class EcdsaBuilder : IDisposable
         ArgumentHelper.ThrowIfNull(x);
         ArgumentHelper.ThrowIfNull(y);
 
-        keyParameters = core.CreateParameters((int)Curve, d, x, y);
+        ClearKeyParameters();
+        var dCopy = d != null ? (byte[])d.Clone() : null;
+        var xCopy = (byte[])x.Clone();
+        var yCopy = (byte[])y.Clone();
+        keyParameters = CloneECParameters(core.CreateParameters((int)Curve, dCopy, xCopy, yCopy));
+        if (dCopy != null)
+        {
+            SecureMemoryOperations.SecureClear(dCopy);
+        }
         return this;
     }
 
     /// <summary>
     /// Sets the public key from raw coordinates (OpenPGP format).
+    /// Defensively copies key buffers so <see cref="Dispose"/> never wipes caller-owned arrays.
     /// </summary>
     /// <param name="x">The public key X coordinate.</param>
     /// <param name="y">The public key Y coordinate.</param>
@@ -122,7 +134,10 @@ public sealed class EcdsaBuilder : IDisposable
         ArgumentHelper.ThrowIfNull(x);
         ArgumentHelper.ThrowIfNull(y);
 
-        keyParameters = core.CreatePublicKeyParameters((int)Curve, x, y);
+        ClearKeyParameters();
+        var xCopy = (byte[])x.Clone();
+        var yCopy = (byte[])y.Clone();
+        keyParameters = CloneECParameters(core.CreatePublicKeyParameters((int)Curve, xCopy, yCopy));
         return this;
     }
 
@@ -221,14 +236,16 @@ public sealed class EcdsaBuilder : IDisposable
 
     /// <summary>
     /// Generates a new ECDSA key pair.
+    /// Returns an independent copy so <see cref="Dispose"/> does not wipe the returned key.
     /// </summary>
     /// <returns>The EC parameters containing the key pair.</returns>
     /// <exception cref="ObjectDisposedException">If the builder has been disposed.</exception>
     public ECParameters GenerateKeyPair()
     {
         ArgumentHelper.ThrowIfDisposed(disposed, this);
+        ClearKeyParameters();
         var parameters = core.GenerateKeyPair((int)Curve);
-        keyParameters = parameters;
+        keyParameters = CloneECParameters(parameters);
         return parameters;
     }
 
@@ -341,10 +358,25 @@ public sealed class EcdsaBuilder : IDisposable
     }
 
     /// <summary>
-    /// Gets the current key parameters.
+    /// Gets a defensive copy of the current key parameters.
     /// </summary>
-    /// <returns>The EC parameters, or null if not set.</returns>
-    public ECParameters? GetKeyParameters() => keyParameters;
+    /// <returns>A copy of the EC parameters, or null if not set.</returns>
+    public ECParameters? GetKeyParameters()
+        => keyParameters.HasValue ? CloneECParameters(keyParameters.Value) : null;
+
+    private static ECParameters CloneECParameters(ECParameters source)
+    {
+        return new ECParameters
+        {
+            Curve = source.Curve,
+            D = source.D != null ? (byte[])source.D.Clone() : null,
+            Q = new ECPoint
+            {
+                X = source.Q.X != null ? (byte[])source.Q.X.Clone() : null,
+                Y = source.Q.Y != null ? (byte[])source.Q.Y.Clone() : null
+            }
+        };
+    }
 
     private byte[] ComputeHash(byte[] inputData)
     {

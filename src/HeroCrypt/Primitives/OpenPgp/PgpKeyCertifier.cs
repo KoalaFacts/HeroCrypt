@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using HeroCrypt.Primitives.Ed25519;
 using HeroCrypt.Primitives.Rsa;
+using HeroCrypt.Security;
 
 namespace HeroCrypt.Primitives.OpenPgp;
 
@@ -302,25 +303,42 @@ public sealed class PgpKeyCertifier : IDisposable
         var rsaParams = rsaCore.ToRsaParameters(rsaPrivateKey);
 
         using var rsa = RSA.Create();
-        rsa.ImportParameters(rsaParams);
+        try
+        {
+            rsa.ImportParameters(rsaParams);
 
-        var signature = rsa.SignHash(hash, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var signature = rsa.SignHash(hash, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
-        // Encode as MPI
-        int mpiLen = Mpi.GetEncodedLength(signature);
-        var mpiBuffer = new byte[mpiLen];
-        Mpi.Write(signature, mpiBuffer);
-        return mpiBuffer;
+            // Encode as MPI
+            int mpiLen = Mpi.GetEncodedLength(signature);
+            var mpiBuffer = new byte[mpiLen];
+            Mpi.Write(signature, mpiBuffer);
+            return mpiBuffer;
+        }
+        finally
+        {
+            if (rsaParams.D != null) SecureMemoryOperations.SecureClear(rsaParams.D);
+            if (rsaParams.P != null) SecureMemoryOperations.SecureClear(rsaParams.P);
+            if (rsaParams.Q != null) SecureMemoryOperations.SecureClear(rsaParams.Q);
+            if (rsaParams.DP != null) SecureMemoryOperations.SecureClear(rsaParams.DP);
+            if (rsaParams.DQ != null) SecureMemoryOperations.SecureClear(rsaParams.DQ);
+            if (rsaParams.InverseQ != null) SecureMemoryOperations.SecureClear(rsaParams.InverseQ);
+        }
     }
 
     private byte[] CreateEd25519Signature(byte[] hash)
     {
         // Read the Ed25519 private key from the secret key packet
         var ed25519PrivateKey = certifyingKey!.Value.ReadEcSecretKey();
-
-        // Ed25519 in OpenPGP signs the hash (which includes the signature trailer)
-        var signature = new Ed25519Core().Sign(hash, ed25519PrivateKey);
-        return signature;
+        try
+        {
+            // Ed25519 in OpenPGP signs the hash (which includes the signature trailer)
+            return new Ed25519Core().Sign(hash, ed25519PrivateKey);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(ed25519PrivateKey);
+        }
     }
 
     private static byte[] GenerateSalt()
@@ -349,6 +367,7 @@ public sealed class PgpKeyCertifier : IDisposable
     {
         if (!disposed)
         {
+            certifyingKey = null;
             disposed = true;
         }
     }

@@ -194,13 +194,53 @@ public readonly struct PgpS2KSpecifier
         bytesConsumed = 0;
         error = string.Empty;
 
-        if (source.Length < 2)
+        if (source.Length < 1)
         {
             error = "Source too short for S2K specifier.";
             return false;
         }
 
         var type = (S2KType)source[0];
+
+        if (type == S2KType.Argon2)
+        {
+            if (source.Length < 20)
+            {
+                error = "Source too short for Argon2 S2K specifier.";
+                return false;
+            }
+
+            // RFC 9580 Section 3.7.1.4: type(1) + salt(16) + t(1) + p(1) + m(1) = 20 bytes
+            byte passes = source[17];
+            byte parallelism = source[18];
+            byte memoryExponent = source[19];
+
+            try
+            {
+                ValidateArgon2Parameters(passes, parallelism, memoryExponent);
+            }
+            catch (ArgumentException ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+
+            bytesConsumed = 20;
+            specifier = new PgpS2KSpecifier(
+                type,
+                0,
+                source.Slice(1, 16).ToArray(),
+                0,
+                (passes, parallelism, memoryExponent));
+            return true;
+        }
+
+        if (source.Length < 2)
+        {
+            error = "Source too short for S2K specifier.";
+            return false;
+        }
+
         byte hashAlgorithm = source[1];
 
         switch (type)
@@ -237,37 +277,6 @@ public readonly struct PgpS2KSpecifier
                 return true;
 
             case S2KType.Argon2:
-                if (source.Length < 21)
-                {
-                    error = "Source too short for Argon2 S2K specifier.";
-                    return false;
-                }
-
-                // Validate Argon2 parameters per RFC 9580 Section 3.7.1.4
-                // Format: type(1) + hash(1) + salt(16) + memExp(1) + passes(1) + parallelism(1) = 21 bytes
-                byte memoryExponent = source[18];
-                byte passes = source[19];
-                byte parallelism = source[20];
-
-                try
-                {
-                    ValidateArgon2Parameters(passes, parallelism, memoryExponent);
-                }
-                catch (ArgumentException ex)
-                {
-                    error = ex.Message;
-                    return false;
-                }
-
-                bytesConsumed = 21;
-                specifier = new PgpS2KSpecifier(
-                    type,
-                    hashAlgorithm,
-                    source.Slice(2, 16).ToArray(),
-                    0,
-                    (passes, parallelism, memoryExponent));
-                return true;
-
             default:
                 error = $"Unknown S2K type: {(byte)type}";
                 return false;
@@ -284,7 +293,7 @@ public readonly struct PgpS2KSpecifier
             S2KType.Simple => 2,
             S2KType.Salted => 10,
             S2KType.IteratedAndSalted => 11,
-            S2KType.Argon2 => 21, // type(1) + hash(1) + salt(16) + memExp(1) + passes(1) + parallelism(1)
+            S2KType.Argon2 => 20, // type(1) + salt(16) + t(1) + p(1) + m(1) per RFC 9580 Section 3.7.1.4
             _ => 2
         };
     }
@@ -301,6 +310,27 @@ public readonly struct PgpS2KSpecifier
         }
 
         destination[0] = (byte)Type;
+
+        if (Type == S2KType.Argon2)
+        {
+            if (!Argon2Params.HasValue)
+            {
+                throw new InvalidOperationException("Argon2 parameters must be specified for Argon2 S2K.");
+            }
+
+            if (Salt.Length != 16)
+            {
+                throw new InvalidOperationException("Argon2 salt must be 16 bytes.");
+            }
+
+            // RFC 9580 Section 3.7.1.4: type(1) + salt(16) + t(1) + p(1) + m(1)
+            Salt.Span.CopyTo(destination.Slice(1, 16));
+            destination[17] = Argon2Params.Value.Passes;
+            destination[18] = Argon2Params.Value.Parallelism;
+            destination[19] = Argon2Params.Value.MemoryExponent;
+            return length;
+        }
+
         destination[1] = HashAlgorithm;
 
         switch (Type)
@@ -322,17 +352,8 @@ public readonly struct PgpS2KSpecifier
                 break;
 
             case S2KType.Argon2:
-                if (Argon2Params.HasValue)
-                {
-                    Salt.Span.CopyTo(destination.Slice(2, 16));
-                    destination[18] = Argon2Params.Value.MemoryExponent;
-                    destination[19] = Argon2Params.Value.Passes;
-                    destination[20] = Argon2Params.Value.Parallelism;
-                }
-                break;
-
             default:
-                // Unknown type - already handled by GetEncodedLength returning 2
+                // Argon2 handled above; unknown types already handled by GetEncodedLength returning 2
                 break;
         }
 

@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using HeroCrypt.Primitives.AesOcb;
+using HeroCrypt.Primitives.Hkdf;
 using HeroCrypt.Primitives.S2K;
 using HeroCrypt.Security;
 
@@ -40,6 +42,11 @@ public readonly struct PgpSecretKeyPacket
     /// Gets the cipher algorithm used for encryption (when S2K is used).
     /// </summary>
     public byte CipherAlgorithm { get; }
+
+    /// <summary>
+    /// Gets the AEAD algorithm used for encryption (when <see cref="S2KUsage"/> is <see cref="PgpS2KUsage.Aead"/>).
+    /// </summary>
+    public byte AeadAlgorithm { get; }
 
     /// <summary>
     /// Gets the S2K specifier (when S2K is used).
@@ -97,10 +104,26 @@ public readonly struct PgpSecretKeyPacket
         PgpS2KSpecifier? s2kSpecifier,
         ReadOnlyMemory<byte> iv,
         ReadOnlyMemory<byte> secretKeyMaterial)
+        : this(publicKey, s2kUsage, cipherAlgorithm, s2kSpecifier, iv, secretKeyMaterial, aeadAlgorithm: 0)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new secret key packet with an optional AEAD algorithm identifier.
+    /// </summary>
+    public PgpSecretKeyPacket(
+        PgpPublicKeyPacket publicKey,
+        PgpS2KUsage s2kUsage,
+        byte cipherAlgorithm,
+        PgpS2KSpecifier? s2kSpecifier,
+        ReadOnlyMemory<byte> iv,
+        ReadOnlyMemory<byte> secretKeyMaterial,
+        byte aeadAlgorithm)
     {
         PublicKey = publicKey;
         S2KUsage = s2kUsage;
         CipherAlgorithm = cipherAlgorithm;
+        AeadAlgorithm = aeadAlgorithm;
         S2KSpecifier = s2kSpecifier;
         IV = iv;
         SecretKeyMaterial = secretKeyMaterial;
@@ -166,9 +189,37 @@ public readonly struct PgpSecretKeyPacket
         ReadOnlyMemory<byte> iv,
         ReadOnlyMemory<byte> encryptedSecretKey)
     {
+        return CreateEncrypted(publicKey, s2kUsage, cipherAlgorithm, s2kSpecifier, iv, encryptedSecretKey, aeadAlgorithm: 0);
+    }
+
+    /// <summary>
+    /// Creates an encrypted secret key packet with an explicit AEAD algorithm identifier.
+    /// </summary>
+    /// <param name="publicKey">The public key portion.</param>
+    /// <param name="s2kUsage">The S2K usage convention.</param>
+    /// <param name="cipherAlgorithm">The cipher algorithm ID.</param>
+    /// <param name="s2kSpecifier">The S2K specifier.</param>
+    /// <param name="iv">The initialization vector or AEAD nonce.</param>
+    /// <param name="encryptedSecretKey">The encrypted secret key material.</param>
+    /// <param name="aeadAlgorithm">The AEAD algorithm ID (1 = EAX, 2 = OCB, 3 = GCM) when <paramref name="s2kUsage"/> is <see cref="PgpS2KUsage.Aead"/>.</param>
+    /// <returns>A new encrypted secret key packet.</returns>
+    public static PgpSecretKeyPacket CreateEncrypted(
+        PgpPublicKeyPacket publicKey,
+        PgpS2KUsage s2kUsage,
+        byte cipherAlgorithm,
+        PgpS2KSpecifier s2kSpecifier,
+        ReadOnlyMemory<byte> iv,
+        ReadOnlyMemory<byte> encryptedSecretKey,
+        byte aeadAlgorithm)
+    {
         if (s2kUsage == PgpS2KUsage.None)
         {
             throw new ArgumentException("Use CreateUnencrypted for unencrypted keys.", nameof(s2kUsage));
+        }
+
+        if (s2kUsage == PgpS2KUsage.Aead && aeadAlgorithm is not (1 or 2 or 3))
+        {
+            throw new ArgumentException($"Unsupported AEAD algorithm: {aeadAlgorithm}. Expected 1 (EAX), 2 (OCB), or 3 (GCM).", nameof(aeadAlgorithm));
         }
 
         return new PgpSecretKeyPacket(
@@ -177,7 +228,8 @@ public readonly struct PgpSecretKeyPacket
             cipherAlgorithm,
             s2kSpecifier,
             iv,
-            encryptedSecretKey);
+            encryptedSecretKey,
+            aeadAlgorithm);
     }
 
     /// <summary>
@@ -381,7 +433,8 @@ public readonly struct PgpSecretKeyPacket
         }
 
         // V6 encrypted: The next `scalarOctetCount` bytes contain S2K-related data
-        if (source.Length < offset + scalarOctetCount)
+        int s2kDataEnd = offset + scalarOctetCount;
+        if (source.Length < s2kDataEnd)
         {
             error = "Source too short for S2K data.";
             return false;
@@ -391,7 +444,7 @@ public readonly struct PgpSecretKeyPacket
         var s2kUsage = (PgpS2KUsage)source[offset++];
 
         // Read cipher algorithm
-        if (source.Length <= offset)
+        if (offset >= s2kDataEnd)
         {
             error = "Source too short for cipher algorithm.";
             return false;
@@ -403,17 +456,22 @@ public readonly struct PgpSecretKeyPacket
         byte aeadAlgorithm = 0;
         if (s2kUsage == PgpS2KUsage.Aead)
         {
-            if (source.Length <= offset)
+            if (offset >= s2kDataEnd)
             {
                 error = "Source too short for AEAD algorithm.";
                 return false;
             }
 
             aeadAlgorithm = source[offset++];
+            if (aeadAlgorithm is not (1 or 2 or 3))
+            {
+                error = $"Unsupported AEAD algorithm: {aeadAlgorithm}.";
+                return false;
+            }
         }
 
         // Read S2K specifier
-        if (!PgpS2KSpecifier.TryRead(source.Slice(offset), out var s2kSpec, out int s2kLength, out error))
+        if (!PgpS2KSpecifier.TryRead(source.Slice(offset, s2kDataEnd - offset), out var s2kSpec, out int s2kLength, out error))
         {
             return false;
         }
@@ -421,13 +479,22 @@ public readonly struct PgpSecretKeyPacket
         offset += s2kLength;
 
         // Read IV/nonce
-        int ivSize = s2kUsage == PgpS2KUsage.Aead
-            ? GetAeadNonceSize(aeadAlgorithm)
-            : GetCipherBlockSize(cipherAlgorithm);
-
-        if (source.Length < offset + ivSize)
+        int ivSize;
+        try
         {
-            error = "Source too short for IV/nonce.";
+            ivSize = s2kUsage == PgpS2KUsage.Aead
+                ? GetAeadNonceSize(aeadAlgorithm)
+                : GetCipherBlockSize(cipherAlgorithm);
+        }
+        catch (ArgumentException ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+
+        if (offset + ivSize != s2kDataEnd)
+        {
+            error = "Invalid S2K field length or truncated IV/nonce.";
             return false;
         }
 
@@ -437,7 +504,7 @@ public readonly struct PgpSecretKeyPacket
         // Remaining is encrypted secret key material
         var encryptedMaterial = source.Slice(offset).ToArray();
 
-        packet = new PgpSecretKeyPacket(publicKey, s2kUsage, cipherAlgorithm, s2kSpec, iv, encryptedMaterial);
+        packet = new PgpSecretKeyPacket(publicKey, s2kUsage, cipherAlgorithm, s2kSpec, iv, encryptedMaterial, aeadAlgorithm);
         return true;
     }
 
@@ -573,13 +640,13 @@ public readonly struct PgpSecretKeyPacket
 
     private static int GetAeadNonceSize(byte aeadAlgorithm)
     {
-        // RFC 9580 AEAD nonce sizes
+        // RFC 9580 Table 6 / Section 9.6 AEAD nonce sizes
         return aeadAlgorithm switch
         {
-            1 => 15, // EAX
-            2 => 12, // OCB
+            1 => 16, // EAX
+            2 => 15, // OCB
             3 => 12, // GCM
-            _ => 12  // Default
+            _ => throw new ArgumentException($"Unknown AEAD algorithm: {aeadAlgorithm}. Cannot determine nonce size.", nameof(aeadAlgorithm))
         };
     }
 
@@ -597,9 +664,13 @@ public readonly struct PgpSecretKeyPacket
 
             if (S2KUsage != PgpS2KUsage.None)
             {
-                // V6 encrypted: S2K usage (1) + cipher (1) + S2K specifier + IV
+                // V6 encrypted: S2K usage (1) + cipher (1) + [AEAD (1)] + S2K specifier + IV
                 length += 1; // S2K usage
                 length += 1; // Cipher algorithm
+                if (S2KUsage == PgpS2KUsage.Aead)
+                {
+                    length += 1; // AEAD algorithm
+                }
                 if (S2KSpecifier.HasValue)
                 {
                     length += S2KSpecifier.Value.GetEncodedLength();
@@ -652,8 +723,8 @@ public readonly struct PgpSecretKeyPacket
             else
             {
                 // Encrypted: calculate scalar octet count
-                // Count = S2K usage (1) + cipher (1) + S2K specifier length + IV length
-                int s2kDataLen = 2; // S2K usage + cipher
+                // Count = S2K usage (1) + cipher (1) + [AEAD (1)] + S2K specifier length + IV length
+                int s2kDataLen = S2KUsage == PgpS2KUsage.Aead ? 3 : 2; // S2K usage + cipher (+ AEAD)
                 if (S2KSpecifier.HasValue)
                 {
                     s2kDataLen += S2KSpecifier.Value.GetEncodedLength();
@@ -661,9 +732,13 @@ public readonly struct PgpSecretKeyPacket
                 s2kDataLen += IV.Length;
                 destination[offset++] = (byte)s2kDataLen;
 
-                // Write S2K usage, cipher, S2K specifier, IV
+                // Write S2K usage, cipher, [AEAD], S2K specifier, IV
                 destination[offset++] = (byte)S2KUsage;
                 destination[offset++] = CipherAlgorithm;
+                if (S2KUsage == PgpS2KUsage.Aead)
+                {
+                    destination[offset++] = AeadAlgorithm;
+                }
                 if (S2KSpecifier.HasValue)
                 {
                     offset += S2KSpecifier.Value.Write(destination.Slice(offset));
@@ -751,16 +826,25 @@ public readonly struct PgpSecretKeyPacket
     /// </para>
     /// </remarks>
     public PgpSecretKeyPacket Decrypt(string passphrase)
-        => Decrypt(passphrase, SecurityPolicy.CurrentPolicy.S2KLimits);
+        => Decrypt(passphrase, SecurityPolicy.CurrentPolicy);
 
     /// <summary>
     /// Decrypts a secret key with explicit per-derivation S2K resource limits.
-    /// Existing legacy hash consumption behavior is preserved.
+    /// Respects <see cref="SecurityPolicy.CurrentPolicy"/> for algorithm enforcement.
     /// </summary>
     /// <param name="passphrase">The passphrase.</param>
     /// <param name="limits">Resource limits, enforced before Argon2 allocation or work.</param>
     /// <returns>The decrypted secret key.</returns>
     public PgpSecretKeyPacket Decrypt(string passphrase, S2KResourceLimits limits)
+        => Decrypt(passphrase, SecurityPolicy.CurrentPolicy with { S2KLimits = limits });
+
+    /// <summary>
+    /// Decrypts a secret key using the specified security policy.
+    /// </summary>
+    /// <param name="passphrase">The passphrase.</param>
+    /// <param name="policy">The security policy to enforce.</param>
+    /// <returns>The decrypted secret key.</returns>
+    internal PgpSecretKeyPacket Decrypt(string passphrase, SecurityPolicyOptions policy)
     {
         if (!IsEncrypted)
         {
@@ -784,10 +868,23 @@ public readonly struct PgpSecretKeyPacket
         try
         {
             // Derive encryption key using S2K
-            byte[] encryptionKey = DeriveS2KKey(S2KSpecifier.Value, passphraseBytes, keySize, limits);
+            byte[] encryptionKey = DeriveS2KKey(S2KSpecifier.Value, passphraseBytes, keySize, policy);
 
             try
             {
+                if (S2KUsage == PgpS2KUsage.Aead)
+                {
+                    byte[] aeadPlaintext = AeadDecrypt(encryptionKey, policy);
+                    try
+                    {
+                        return CreateUnencrypted(PublicKey, aeadPlaintext);
+                    }
+                    finally
+                    {
+                        SecureMemoryOperations.SecureClear(aeadPlaintext);
+                    }
+                }
+
                 // Decrypt the secret key material
                 byte[] decrypted = CfbDecrypt(SecretKeyMaterial.ToArray(), encryptionKey, IV.ToArray(), CipherAlgorithm);
 
@@ -807,22 +904,31 @@ public readonly struct PgpSecretKeyPacket
                         byte[] expectedHash = decrypted.AsSpan(materialLength, 20).ToArray();
                         secretMaterial = decrypted.AsSpan(0, materialLength).ToArray();
 
-                        // Verify SHA-1 hash
-#pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP specification for S2KUsage 254
-                        byte[] actualHash;
-#if NETSTANDARD
-                        using (var sha1 = SHA1.Create())
+                        try
                         {
-                            actualHash = sha1.ComputeHash(secretMaterial);
-                        }
+                            // Verify SHA-1 hash
+#pragma warning disable CA5350 // SHA-1 is weak, but required by OpenPGP specification for S2KUsage 254
+                            byte[] actualHash;
+#if NETSTANDARD
+                            using (var sha1 = SHA1.Create())
+                            {
+                                actualHash = sha1.ComputeHash(secretMaterial);
+                            }
 #else
-                        actualHash = SHA1.HashData(secretMaterial);
+                            actualHash = SHA1.HashData(secretMaterial);
 #endif
 #pragma warning restore CA5350
 
-                        if (!SecureMemoryOperations.ConstantTimeEquals(expectedHash, actualHash))
+                            if (!SecureMemoryOperations.ConstantTimeEquals(expectedHash, actualHash))
+                            {
+                                throw new CryptographicException("Secret key integrity check failed. Wrong passphrase or corrupted data.");
+                            }
+
+                            return CreateUnencrypted(PublicKey, secretMaterial);
+                        }
+                        finally
                         {
-                            throw new CryptographicException("Secret key integrity check failed. Wrong passphrase or corrupted data.");
+                            SecureMemoryOperations.SecureClear(secretMaterial);
                         }
                     }
                     else if (S2KUsage == PgpS2KUsage.Checksum)
@@ -837,25 +943,31 @@ public readonly struct PgpSecretKeyPacket
                         ushort expectedChecksum = (ushort)((decrypted[materialLength] << 8) | decrypted[materialLength + 1]);
                         secretMaterial = decrypted.AsSpan(0, materialLength).ToArray();
 
-                        // Calculate checksum
-                        ushort actualChecksum = 0;
-                        foreach (byte b in secretMaterial)
+                        try
                         {
-                            actualChecksum = (ushort)((actualChecksum + b) & 0xFFFF);
-                        }
+                            // Calculate checksum
+                            ushort actualChecksum = 0;
+                            foreach (byte b in secretMaterial)
+                            {
+                                actualChecksum = (ushort)((actualChecksum + b) & 0xFFFF);
+                            }
 
-                        if (!SecureMemoryOperations.ConstantTimeEquals(expectedChecksum, actualChecksum))
+                            if (!SecureMemoryOperations.ConstantTimeEquals(expectedChecksum, actualChecksum))
+                            {
+                                throw new CryptographicException("Secret key checksum verification failed. Wrong passphrase or corrupted data.");
+                            }
+
+                            return CreateUnencrypted(PublicKey, secretMaterial);
+                        }
+                        finally
                         {
-                            throw new CryptographicException("Secret key checksum verification failed. Wrong passphrase or corrupted data.");
+                            SecureMemoryOperations.SecureClear(secretMaterial);
                         }
                     }
                     else
                     {
                         throw new InvalidOperationException($"Unsupported S2K usage: {S2KUsage}");
                     }
-
-                    // Create unencrypted secret key packet
-                    return CreateUnencrypted(PublicKey, secretMaterial);
                 }
                 finally
                 {
@@ -874,24 +986,103 @@ public readonly struct PgpSecretKeyPacket
     }
 
     /// <summary>
+    /// Decrypts AEAD-protected secret key material per RFC 9580 Sections 3.7.2.1 and 5.5.3.
+    /// </summary>
+    private byte[] AeadDecrypt(byte[] encryptionKey, SecurityPolicyOptions policy)
+    {
+        if (CipherAlgorithm is not (7 or 8 or 9))
+        {
+            throw new NotSupportedException($"AEAD secret key decryption requires AES (7, 8, or 9). Got cipher algorithm {CipherAlgorithm}.");
+        }
+
+        if (AeadAlgorithm is not (1 or 2 or 3))
+        {
+            throw new NotSupportedException($"Unsupported AEAD algorithm: {AeadAlgorithm}.");
+        }
+
+        int expectedNonceSize = GetAeadNonceSize(AeadAlgorithm);
+        if (IV.Length != expectedNonceSize)
+        {
+            throw new CryptographicException($"Invalid AEAD nonce length. Expected {expectedNonceSize} bytes, got {IV.Length}.");
+        }
+
+        const int TagSize = 16;
+        if (SecretKeyMaterial.Length < TagSize)
+        {
+            throw new CryptographicException("AEAD-encrypted secret key material is too short for authentication tag.");
+        }
+
+        // RFC 9580 §3.7.2.1: packetTag is 0xC5 (Tag 5 Secret-Key) or 0xC7 (Tag 7 Secret-Subkey)
+        byte packetTag = IsSubkey ? (byte)0xC7 : (byte)0xC5;
+        byte[] info = [packetTag, Version, CipherAlgorithm, AeadAlgorithm];
+        byte[] publicKeyBytes = PublicKey.ToArray();
+        byte[] associatedData = new byte[1 + publicKeyBytes.Length];
+        associatedData[0] = packetTag;
+        publicKeyBytes.CopyTo(associatedData.AsSpan(1));
+
+        byte[] aeadKey = new HkdfCore(policy).DeriveKey(encryptionKey, [], info, encryptionKey.Length, HashAlgorithmName.SHA256);
+        try
+        {
+            if (AeadAlgorithm == 3)
+            {
+#if NETSTANDARD
+                throw new PlatformNotSupportedException("AES-GCM secret key decryption requires .NET Core 3.0 or later.");
+#else
+                int plaintextLength = SecretKeyMaterial.Length - TagSize;
+                byte[] plaintext = new byte[plaintextLength];
+                bool authenticated = false;
+                try
+                {
+                    using var gcm = new System.Security.Cryptography.AesGcm(aeadKey, TagSize);
+                    gcm.Decrypt(
+                        IV.Span,
+                        SecretKeyMaterial.Span.Slice(0, plaintextLength),
+                        SecretKeyMaterial.Span.Slice(plaintextLength, TagSize),
+                        plaintext,
+                        associatedData);
+                    authenticated = true;
+                    return plaintext;
+                }
+                finally
+                {
+                    if (!authenticated)
+                    {
+                        SecureMemoryOperations.SecureClear(plaintext);
+                    }
+                }
+#endif
+            }
+
+            if (AeadAlgorithm == 2)
+            {
+                return new AesOcbCore(policy).Decrypt(SecretKeyMaterial.Span, aeadKey, IV.Span, associatedData);
+            }
+
+            throw new NotSupportedException("AEAD algorithm EAX (1) is not supported for secret key decryption.");
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(aeadKey);
+        }
+    }
+
+    /// <summary>
     /// Derives an encryption key from the S2K specifier and passphrase.
     /// </summary>
-    private static byte[] DeriveS2KKey(PgpS2KSpecifier specifier, byte[] passphrase, int keySize, S2KResourceLimits limits)
+    private static byte[] DeriveS2KKey(PgpS2KSpecifier specifier, byte[] passphrase, int keySize, SecurityPolicyOptions policy)
     {
-        // Use Testing policy to allow legacy hash algorithms (e.g., SHA-1) commonly used in OpenPGP
-        var core = new S2KCore(SecurityPolicyOptions.Testing with { S2KLimits = limits });
-        var hashAlgorithm = GetHashAlgorithmName(specifier.HashAlgorithm);
+        var core = new S2KCore(policy);
 
         return specifier.Type switch
         {
-            S2KType.Simple => core.SimpleS2K(passphrase, keySize, hashAlgorithm),
-            S2KType.Salted => core.SaltedS2K(passphrase, specifier.Salt.Span, keySize, hashAlgorithm),
+            S2KType.Simple => core.SimpleS2K(passphrase, keySize, GetHashAlgorithmName(specifier.HashAlgorithm)),
+            S2KType.Salted => core.SaltedS2K(passphrase, specifier.Salt.Span, keySize, GetHashAlgorithmName(specifier.HashAlgorithm)),
             S2KType.IteratedAndSalted => core.IteratedS2K(
                 passphrase,
                 specifier.Salt.Span,
                 core.DecodeIterationCount(specifier.EncodedCount),
                 keySize,
-                hashAlgorithm),
+                GetHashAlgorithmName(specifier.HashAlgorithm)),
             S2KType.Argon2 => core.Argon2S2K(
                 passphrase,
                 specifier.Salt.Span,
@@ -1035,6 +1226,7 @@ public readonly struct PgpSecretKeyPacket
 
         using var encryptor = cipher.CreateEncryptor();
 
+        bool completed = false;
         try
         {
             int pos = 0;
@@ -1060,12 +1252,17 @@ public readonly struct PgpSecretKeyPacket
                 pos += bytesToProcess;
             }
 
+            completed = true;
             return plaintext;
         }
         finally
         {
             SecureMemoryOperations.SecureClear(fr);
             SecureMemoryOperations.SecureClear(fre);
+            if (!completed)
+            {
+                SecureMemoryOperations.SecureClear(plaintext);
+            }
         }
     }
 

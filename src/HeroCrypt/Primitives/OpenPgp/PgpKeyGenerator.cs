@@ -1552,32 +1552,130 @@ public sealed class PgpKeyGenerator
         rsa.KeySize = keySizeBits;
         var rsaParams = rsa.ExportParameters(true);
 
-        var n = BytesToBigInteger(rsaParams.Modulus!);
-        var e = BytesToBigInteger(rsaParams.Exponent!);
-        var d = BytesToBigInteger(rsaParams.D!);
-        var p = BytesToBigInteger(rsaParams.P!);
-        var q = BytesToBigInteger(rsaParams.Q!);
-        var u = ComputeModularInverse(p, q);
+        try
+        {
+            var n = BytesToBigInteger(rsaParams.Modulus!);
+            var e = BytesToBigInteger(rsaParams.Exponent!);
+            var d = BytesToBigInteger(rsaParams.D!);
+            var p = BytesToBigInteger(rsaParams.P!);
+            var q = BytesToBigInteger(rsaParams.Q!);
+            var u = ComputeModularInverse(p, q);
 
-        // Create subkey packets (always unencrypted - encryption happens at the end of GenerateRsa)
-        var subkeyPublic = PgpPublicKeyPacket.CreateRsa(version, creationTime, n, e, isSubkey: true);
-        var subkeyMaterial = EncodeRsaSecretMaterial(d, p, q, u);
-        var subkeySecret = PgpSecretKeyPacket.CreateUnencrypted(subkeyPublic, subkeyMaterial);
+            // Create subkey packets (always unencrypted - encryption happens at the end of GenerateRsa)
+            var subkeyPublic = PgpPublicKeyPacket.CreateRsa(version, creationTime, n, e, isSubkey: true);
+            var subkeyMaterial = EncodeRsaSecretMaterial(d, p, q, u);
+            var subkeySecret = PgpSecretKeyPacket.CreateUnencrypted(subkeyPublic, subkeyMaterial);
 
-        // Create binding signature
-        var subkeyFlags = PgpKeyCapabilities.Sign;
-        var bindingSig = CreateSubkeyBindingSignature(
-            publicRing.MasterKey,
-            secretRing.MasterKey,
-            subkeyPublic,
-            subkeyFlags,
-            version);
+            var hashAlgo = (byte)PgpHashAlgorithmId.Sha256;
+            var masterPublicKey = publicRing.MasterKey;
 
-        // Add to key rings
-        return (
-            publicRing.AddSubkey(subkeyPublic, bindingSig),
-            secretRing.AddSubkey(subkeySecret, bindingSig)
-        );
+            // Create 0x19 Primary Key Binding Signature (cross-certification) signed by the signing subkey
+            var backHashedSubpackets = new List<PgpSignatureSubpacket>
+            {
+                PgpSignatureSubpacket.CreateSignatureCreationTime(creationTime),
+                PgpSignatureSubpacket.CreateIssuerFingerprint(version, subkeyPublic.ComputeFingerprint())
+            };
+            List<PgpSignatureSubpacket> backUnhashedSubpackets = version == 4
+                ? [PgpSignatureSubpacket.CreateIssuerKeyId(subkeyPublic.GetKeyId())]
+                : [];
+            var backHashedData = PgpSignatureSubpacket.WriteAll(backHashedSubpackets);
+            byte[] backSalt = version == 6 ? GenerateSalt(PgpHashAlgorithmId.Sha256) : [];
+            var backHash = ComputeSubkeyBindingHash(
+                masterPublicKey,
+                subkeyPublic,
+                version,
+                (byte)PgpSignatureType.PrimaryKeyBinding,
+                (byte)subkeyPublic.Algorithm,
+                hashAlgo,
+                backHashedData,
+                backSalt);
+            ushort backHashPrefix = BinaryPrimitives.ReadUInt16BigEndian(backHash);
+            var backSigData = CreateRsaSignatureFromParams(n, e, d, p, q, backHash);
+            var backSignature = version == 6
+                ? PgpSignaturePacket.CreateV6(
+                    PgpSignatureType.PrimaryKeyBinding,
+                    (byte)subkeyPublic.Algorithm,
+                    hashAlgo,
+                    backHashedSubpackets,
+                    backUnhashedSubpackets,
+                    backHashPrefix,
+                    backSalt,
+                    backSigData)
+                : PgpSignaturePacket.CreateV4(
+                    PgpSignatureType.PrimaryKeyBinding,
+                    (byte)subkeyPublic.Algorithm,
+                    hashAlgo,
+                    backHashedSubpackets,
+                    backUnhashedSubpackets,
+                    backHashPrefix,
+                    backSigData);
+
+            // Create 0x18 Subkey Binding Signature embedding the 0x19 cross-certification subpacket
+            var subkeyFlags = PgpKeyCapabilities.Sign;
+            var bindingHashedSubpackets = new List<PgpSignatureSubpacket>
+            {
+                PgpSignatureSubpacket.CreateSignatureCreationTime(creationTime),
+                PgpSignatureSubpacket.CreateKeyFlags(subkeyFlags),
+                PgpSignatureSubpacket.CreateIssuerFingerprint(version, masterPublicKey.ComputeFingerprint()),
+                new(PgpSignatureSubpacketType.EmbeddedSignature, isCritical: false, data: backSignature.ToArray())
+            };
+            var effectiveSubkeyExpiration = subkeyExpiration ?? keyExpiration;
+            if (effectiveSubkeyExpiration.HasValue)
+            {
+                bindingHashedSubpackets.Add(PgpSignatureSubpacket.CreateKeyExpirationTime(effectiveSubkeyExpiration.Value));
+            }
+
+            var bindingUnhashedSubpackets = new List<PgpSignatureSubpacket>
+            {
+                PgpSignatureSubpacket.CreateIssuerKeyId(masterPublicKey.GetKeyId())
+            };
+            var bindingHashedData = PgpSignatureSubpacket.WriteAll(bindingHashedSubpackets);
+            byte[] bindingSalt = version == 6 ? GenerateSalt(PgpHashAlgorithmId.Sha256) : [];
+            var bindingHash = ComputeSubkeyBindingHash(
+                masterPublicKey,
+                subkeyPublic,
+                version,
+                (byte)PgpSignatureType.SubkeyBinding,
+                (byte)masterPublicKey.Algorithm,
+                hashAlgo,
+                bindingHashedData,
+                bindingSalt);
+            ushort bindingHashPrefix = BinaryPrimitives.ReadUInt16BigEndian(bindingHash);
+            var bindingSigData = CreateRsaSignature(secretRing.MasterKey, bindingHash);
+            var bindingSig = version == 6
+                ? PgpSignaturePacket.CreateV6(
+                    PgpSignatureType.SubkeyBinding,
+                    (byte)masterPublicKey.Algorithm,
+                    hashAlgo,
+                    bindingHashedSubpackets,
+                    bindingUnhashedSubpackets,
+                    bindingHashPrefix,
+                    bindingSalt,
+                    bindingSigData)
+                : PgpSignaturePacket.CreateV4(
+                    PgpSignatureType.SubkeyBinding,
+                    (byte)masterPublicKey.Algorithm,
+                    hashAlgo,
+                    bindingHashedSubpackets,
+                    bindingUnhashedSubpackets,
+                    bindingHashPrefix,
+                    bindingSigData);
+
+            // Add to key rings
+            return (
+                publicRing.AddSubkey(subkeyPublic, bindingSig),
+                secretRing.AddSubkey(subkeySecret, bindingSig)
+            );
+        }
+        finally
+        {
+            if (rsaParams.D != null) SecureMemoryOperations.SecureClear(rsaParams.D);
+            if (rsaParams.P != null) SecureMemoryOperations.SecureClear(rsaParams.P);
+            if (rsaParams.Q != null) SecureMemoryOperations.SecureClear(rsaParams.Q);
+            if (rsaParams.DP != null) SecureMemoryOperations.SecureClear(rsaParams.DP);
+            if (rsaParams.DQ != null) SecureMemoryOperations.SecureClear(rsaParams.DQ);
+            if (rsaParams.InverseQ != null) SecureMemoryOperations.SecureClear(rsaParams.InverseQ);
+        }
     }
 
     private static byte[] GenerateSalt(PgpHashAlgorithmId hashAlg)

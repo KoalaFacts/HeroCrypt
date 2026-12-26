@@ -96,24 +96,34 @@ public sealed class PgpSignatureSigner : IDisposable
     {
         ThrowIfDisposed();
 
-        // Find the signing-capable key (primary key or signing subkey)
+        var publicRing = keyRing.ExtractPublicKeyRing();
+        var atTime = DateTimeOffset.UtcNow;
+        string? lastError = null;
+
+        // Prefer a currently authorized signing subkey
         foreach (var subkey in keyRing.Subkeys)
         {
-            var algo = subkey.PublicKey.Algorithm;
-            if (algo == PgpPublicKeyAlgorithm.RsaEncryptOrSign ||
-#pragma warning disable CS0618 // Obsolete
-                algo == PgpPublicKeyAlgorithm.RsaSignOnly ||
-#pragma warning restore CS0618
-                algo == PgpPublicKeyAlgorithm.Dsa ||
-                algo == PgpPublicKeyAlgorithm.Ecdsa ||
-                algo == PgpPublicKeyAlgorithm.Ed25519)
+            if (PgpSigningKeyPolicy.TryAuthorize(publicRing, subkey.PublicKey, atTime, out var subkeyError))
             {
+                if (subkey.IsEncrypted)
+                {
+                    lastError = "Signing subkey is encrypted. Decrypt it first or provide a decrypted key.";
+                    continue;
+                }
+
                 return WithSecretKey(subkey);
             }
+
+            lastError = subkeyError;
         }
 
-        // Fall back to master key
-        return WithSecretKey(keyRing.MasterKey);
+        // Fall back to master key only if currently authorized for signing
+        if (PgpSigningKeyPolicy.TryAuthorize(publicRing, keyRing.MasterKey.PublicKey, atTime, out var masterError))
+        {
+            return WithSecretKey(keyRing.MasterKey);
+        }
+
+        throw new InvalidOperationException("No current authenticated signing key is available: " + (masterError ?? lastError));
     }
 
     /// <summary>
@@ -379,16 +389,28 @@ public sealed class PgpSignatureSigner : IDisposable
         var rsaParams = rsaCore.ToRsaParameters(rsaPrivateKey);
 
         using var rsa = RSA.Create();
-        rsa.ImportParameters(rsaParams);
+        try
+        {
+            rsa.ImportParameters(rsaParams);
 
-        // Sign the hash
-        var signature = rsa.SignHash(hash, hashAlgorithm.GetHashAlgorithmName(), RSASignaturePadding.Pkcs1);
+            // Sign the hash
+            var signature = rsa.SignHash(hash, hashAlgorithm.GetHashAlgorithmName(), RSASignaturePadding.Pkcs1);
 
-        // Encode as MPI using Mpi helper
-        int mpiLen = Mpi.GetEncodedLength(signature);
-        var mpiBuffer = new byte[mpiLen];
-        Mpi.Write(signature, mpiBuffer);
-        return mpiBuffer;
+            // Encode as MPI using Mpi helper
+            int mpiLen = Mpi.GetEncodedLength(signature);
+            var mpiBuffer = new byte[mpiLen];
+            Mpi.Write(signature, mpiBuffer);
+            return mpiBuffer;
+        }
+        finally
+        {
+            if (rsaParams.D != null) SecureMemoryOperations.SecureClear(rsaParams.D);
+            if (rsaParams.P != null) SecureMemoryOperations.SecureClear(rsaParams.P);
+            if (rsaParams.Q != null) SecureMemoryOperations.SecureClear(rsaParams.Q);
+            if (rsaParams.DP != null) SecureMemoryOperations.SecureClear(rsaParams.DP);
+            if (rsaParams.DQ != null) SecureMemoryOperations.SecureClear(rsaParams.DQ);
+            if (rsaParams.InverseQ != null) SecureMemoryOperations.SecureClear(rsaParams.InverseQ);
+        }
     }
 
     private byte[] CreateEd25519Signature(byte[] hash)

@@ -534,82 +534,88 @@ internal static class PgpKeyEncryption
             {
                 // AES Key Unwrap
                 byte[] unwrapped = AesKeyUnwrap(kek, wrappedKey);
-
-                // Parse: symAlg(1) || sessionKey || [checksum(2)] || PKCS5 padding
-                // Note: RFC 6637 says no checksum, but some implementations (OpenPGP.js) include it
-                if (unwrapped.Length < 2)
+                try
                 {
-                    throw new CryptographicException("Unwrapped key too short.");
-                }
+                    // Parse: symAlg(1) || sessionKey || [checksum(2)] || PKCS5 padding
+                    // Note: RFC 6637 says no checksum, but some implementations (OpenPGP.js) include it
+                    if (unwrapped.Length < 2)
+                    {
+                        throw new CryptographicException("Unwrapped key too short.");
+                    }
 
-                var symmetricAlgorithm = (SymmetricCipherAlgorithm)unwrapped[0];
+                    var symmetricAlgorithm = (SymmetricCipherAlgorithm)unwrapped[0];
 
-                // Remove PKCS5 padding
-                int padLen = unwrapped[^1];
-                if (padLen < 1 || padLen > 8 || unwrapped.Length < 1 + padLen)
-                {
-                    throw new CryptographicException("Invalid PKCS5 padding.");
-                }
-
-                // Verify padding bytes
-                for (int i = unwrapped.Length - padLen; i < unwrapped.Length; i++)
-                {
-                    if (unwrapped[i] != padLen)
+                    // Remove PKCS5 padding
+                    int padLen = unwrapped[^1];
+                    if (padLen < 1 || padLen > 8 || unwrapped.Length < 1 + padLen)
                     {
                         throw new CryptographicException("Invalid PKCS5 padding.");
                     }
-                }
 
-                // Determine expected session key length based on algorithm
-                // Suppress obsolete warnings - OpenPGP requires legacy algorithm support for interoperability
+                    // Verify padding bytes in constant time
+                    int padDiff = 0;
+                    for (int i = unwrapped.Length - padLen; i < unwrapped.Length; i++)
+                    {
+                        padDiff |= unwrapped[i] ^ padLen;
+                    }
+                    if (padDiff != 0)
+                    {
+                        throw new CryptographicException("Invalid PKCS5 padding.");
+                    }
+
+                    // Determine expected session key length based on algorithm
+                    // Suppress obsolete warnings - OpenPGP requires legacy algorithm support for interoperability
 #pragma warning disable CS0618
-                int expectedKeyLen = symmetricAlgorithm switch
-                {
-                    SymmetricCipherAlgorithm.Aes128 => 16,
-                    SymmetricCipherAlgorithm.Aes192 => 24,
-                    SymmetricCipherAlgorithm.Aes256 => 32,
-                    SymmetricCipherAlgorithm.TripleDes => 24,
-                    SymmetricCipherAlgorithm.Cast5 => 16,
-                    SymmetricCipherAlgorithm.Blowfish => 16,
-                    SymmetricCipherAlgorithm.Twofish => 32,
-                    SymmetricCipherAlgorithm.Camellia128 => 16,
-                    SymmetricCipherAlgorithm.Camellia192 => 24,
-                    SymmetricCipherAlgorithm.Camellia256 => 32,
-                    _ => unwrapped.Length - 1 - padLen // Fallback to raw length
-                };
+                    int expectedKeyLen = symmetricAlgorithm switch
+                    {
+                        SymmetricCipherAlgorithm.Aes128 => 16,
+                        SymmetricCipherAlgorithm.Aes192 => 24,
+                        SymmetricCipherAlgorithm.Aes256 => 32,
+                        SymmetricCipherAlgorithm.TripleDes => 24,
+                        SymmetricCipherAlgorithm.Cast5 => 16,
+                        SymmetricCipherAlgorithm.Blowfish => 16,
+                        SymmetricCipherAlgorithm.Twofish => 32,
+                        SymmetricCipherAlgorithm.Camellia128 => 16,
+                        SymmetricCipherAlgorithm.Camellia192 => 24,
+                        SymmetricCipherAlgorithm.Camellia256 => 32,
+                        _ => unwrapped.Length - 1 - padLen // Fallback to raw length
+                    };
 #pragma warning restore CS0618
 
-                int dataLen = unwrapped.Length - 1 - padLen;
-                int sessionKeyLen;
+                    int dataLen = unwrapped.Length - 1 - padLen;
+                    int sessionKeyLen;
 
-                // Check if there's a checksum (2 extra bytes after key)
-                if (dataLen == expectedKeyLen + 2)
-                {
-                    // Has checksum - verify it
-                    sessionKeyLen = expectedKeyLen;
-                    ushort checksum = 0;
-                    for (int i = 1; i <= sessionKeyLen; i++)
+                    // Check if there's a checksum (2 extra bytes after key)
+                    if (dataLen == expectedKeyLen + 2)
                     {
-                        checksum += unwrapped[i];
+                        // Has checksum - verify it in constant time
+                        sessionKeyLen = expectedKeyLen;
+                        ushort checksum = 0;
+                        for (int i = 1; i <= sessionKeyLen; i++)
+                        {
+                            checksum += unwrapped[i];
+                        }
+                        ushort storedChecksum = (ushort)((unwrapped[1 + sessionKeyLen] << 8) | unwrapped[2 + sessionKeyLen]);
+                        if (!SecureMemoryOperations.ConstantTimeEquals(checksum, storedChecksum))
+                        {
+                            throw new CryptographicException("Session key checksum mismatch.");
+                        }
                     }
-                    ushort storedChecksum = (ushort)((unwrapped[1 + sessionKeyLen] << 8) | unwrapped[2 + sessionKeyLen]);
-                    if (checksum != storedChecksum)
+                    else
                     {
-                        throw new CryptographicException("Session key checksum mismatch.");
+                        // No checksum - use full data as key
+                        sessionKeyLen = dataLen;
                     }
+
+                    byte[] sessionKey = new byte[sessionKeyLen];
+                    Array.Copy(unwrapped, 1, sessionKey, 0, sessionKeyLen);
+
+                    return (symmetricAlgorithm, sessionKey);
                 }
-                else
+                finally
                 {
-                    // No checksum - use full data as key
-                    sessionKeyLen = dataLen;
+                    SecureMemoryOperations.SecureClear(unwrapped);
                 }
-
-                byte[] sessionKey = new byte[sessionKeyLen];
-                Array.Copy(unwrapped, 1, sessionKey, 0, sessionKeyLen);
-
-                SecureMemoryOperations.SecureClear(unwrapped);
-
-                return (symmetricAlgorithm, sessionKey);
             }
             finally
             {
@@ -645,18 +651,22 @@ internal static class PgpKeyEncryption
 
         // Pad to 32 bytes with leading zeros (big-endian MPI format, leading zeros stripped)
         byte[] privateKey = new byte[32];
-        if (privateKeyMpi.Length <= 32)
+        try
         {
-            // Copy to right side (leading zeros on left for big-endian)
-            privateKeyMpi.CopyTo(privateKey.AsSpan(32 - privateKeyMpi.Length));
+            if (privateKeyMpi.Length <= 32)
+            {
+                // Copy to right side (leading zeros on left for big-endian)
+                privateKeyMpi.CopyTo(privateKey.AsSpan(32 - privateKeyMpi.Length));
+            }
+            else
+            {
+                throw new ArgumentException("Invalid Curve25519 private key length.");
+            }
         }
-        else
+        finally
         {
             SecureMemoryOperations.SecureClear(privateKeyMpi);
-            throw new ArgumentException("Invalid Curve25519 private key length.");
         }
-
-        SecureMemoryOperations.SecureClear(privateKeyMpi);
 
         // Reverse to convert from big-endian (MPI) to little-endian (X25519)
         Array.Reverse(privateKey);
@@ -822,15 +832,21 @@ internal static class PgpKeyEncryption
 #endif
 
         // Truncate to KEK size
-        if (digest.Length >= kekSize)
+        try
         {
-            byte[] kek = new byte[kekSize];
-            Array.Copy(digest, kek, kekSize);
-            SecureMemoryOperations.SecureClear(digest);
-            return kek;
-        }
+            if (digest.Length >= kekSize)
+            {
+                byte[] kek = new byte[kekSize];
+                Array.Copy(digest, kek, kekSize);
+                return kek;
+            }
 
-        throw new CryptographicException("Hash output too short for KEK.");
+            throw new CryptographicException("Hash output too short for KEK.");
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(digest);
+        }
     }
 
 
@@ -882,36 +898,48 @@ internal static class PgpKeyEncryption
 
         using var encryptor = aes.CreateEncryptor();
 
-        // 6 rounds of wrapping
-        for (int j = 0; j < 6; j++)
+        try
         {
-            for (int i = 1; i <= n; i++)
+            // 6 rounds of wrapping
+            for (int j = 0; j < 6; j++)
             {
-                // A || R[i]
-                Array.Copy(r[0], 0, block, 0, 8);
-                Array.Copy(r[i], 0, block, 8, 8);
+                for (int i = 1; i <= n; i++)
+                {
+                    // A || R[i]
+                    Array.Copy(r[0], 0, block, 0, 8);
+                    Array.Copy(r[i], 0, block, 8, 8);
 
-                // B = AES(K, A || R[i])
-                encryptor.TransformBlock(block, 0, 16, encrypted, 0);
+                    // B = AES(K, A || R[i])
+                    encryptor.TransformBlock(block, 0, 16, encrypted, 0);
 
-                // A = MSB(64, B) XOR t where t = (n*j)+i
-                long t = (n * j) + i;
-                Array.Copy(encrypted, 0, r[0], 0, 8);
-                XorWithCounter(r[0], t);
+                    // A = MSB(64, B) XOR t where t = (n*j)+i
+                    long t = (n * j) + i;
+                    Array.Copy(encrypted, 0, r[0], 0, 8);
+                    XorWithCounter(r[0], t);
 
-                // R[i] = LSB(64, B)
-                Array.Copy(encrypted, 8, r[i], 0, 8);
+                    // R[i] = LSB(64, B)
+                    Array.Copy(encrypted, 8, r[i], 0, 8);
+                }
             }
-        }
 
-        // Output: A || R[1] || R[2] || ... || R[n]
-        byte[] result = new byte[(n + 1) * 8];
-        for (int i = 0; i <= n; i++)
+            // Output: A || R[1] || R[2] || ... || R[n]
+            byte[] result = new byte[(n + 1) * 8];
+            for (int i = 0; i <= n; i++)
+            {
+                Array.Copy(r[i], 0, result, i * 8, 8);
+            }
+
+            return result;
+        }
+        finally
         {
-            Array.Copy(r[i], 0, result, i * 8, 8);
+            for (int i = 0; i <= n; i++)
+            {
+                SecureMemoryOperations.SecureClear(r[i]);
+            }
+            SecureMemoryOperations.SecureClear(block);
+            SecureMemoryOperations.SecureClear(encrypted);
         }
-
-        return result;
     }
 
     /// <summary>
@@ -966,44 +994,57 @@ internal static class PgpKeyEncryption
 
         using var decryptor = aes.CreateDecryptor();
 
-        // 6 rounds of unwrapping (in reverse)
-        for (int j = 5; j >= 0; j--)
+        try
         {
-            for (int i = n; i >= 1; i--)
+            // 6 rounds of unwrapping (in reverse)
+            for (int j = 5; j >= 0; j--)
             {
-                // A XOR t where t = (n*j)+i
-                long t = (n * j) + i;
-                XorWithCounter(a, t);
+                for (int i = n; i >= 1; i--)
+                {
+                    // A XOR t where t = (n*j)+i
+                    long t = (n * j) + i;
+                    XorWithCounter(a, t);
 
-                // (A XOR t) || R[i]
-                Array.Copy(a, 0, block, 0, 8);
-                Array.Copy(r[i], 0, block, 8, 8);
+                    // (A XOR t) || R[i]
+                    Array.Copy(a, 0, block, 0, 8);
+                    Array.Copy(r[i], 0, block, 8, 8);
 
-                // B = AES^-1(K, (A XOR t) || R[i])
-                decryptor.TransformBlock(block, 0, 16, decrypted, 0);
+                    // B = AES^-1(K, (A XOR t) || R[i])
+                    decryptor.TransformBlock(block, 0, 16, decrypted, 0);
 
-                // A = MSB(64, B)
-                Array.Copy(decrypted, 0, a, 0, 8);
+                    // A = MSB(64, B)
+                    Array.Copy(decrypted, 0, a, 0, 8);
 
-                // R[i] = LSB(64, B)
-                Array.Copy(decrypted, 8, r[i], 0, 8);
+                    // R[i] = LSB(64, B)
+                    Array.Copy(decrypted, 8, r[i], 0, 8);
+                }
             }
-        }
 
-        // Verify IV
-        if (!a.AsSpan().SequenceEqual(AesKeyWrapIv))
+            // Verify IV in constant time
+            if (!SecureMemoryOperations.ConstantTimeEquals(a, AesKeyWrapIv))
+            {
+                throw new CryptographicException("AES Key Unwrap integrity check failed.");
+            }
+
+            // Output: R[1] || R[2] || ... || R[n]
+            byte[] result = new byte[n * 8];
+            for (int i = 1; i <= n; i++)
+            {
+                Array.Copy(r[i], 0, result, (i - 1) * 8, 8);
+            }
+
+            return result;
+        }
+        finally
         {
-            throw new CryptographicException("AES Key Unwrap integrity check failed.");
+            SecureMemoryOperations.SecureClear(a);
+            for (int i = 1; i <= n; i++)
+            {
+                SecureMemoryOperations.SecureClear(r[i]);
+            }
+            SecureMemoryOperations.SecureClear(block);
+            SecureMemoryOperations.SecureClear(decrypted);
         }
-
-        // Output: R[1] || R[2] || ... || R[n]
-        byte[] result = new byte[n * 8];
-        for (int i = 1; i <= n; i++)
-        {
-            Array.Copy(r[i], 0, result, (i - 1) * 8, 8);
-        }
-
-        return result;
     }
 
     /// <summary>

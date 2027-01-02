@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 using HeroCrypt.Polyfills;
@@ -40,6 +41,12 @@ internal sealed class Argon2Core
     private static readonly Vector256<byte> Rot16Mask = Vector256.Create(
         (byte)2, 3, 4, 5, 6, 7, 0, 1, 10, 11, 12, 13, 14, 15, 8, 9,
         2, 3, 4, 5, 6, 7, 0, 1, 10, 11, 12, 13, 14, 15, 8, 9);
+
+    private static readonly Vector128<byte> Rot24Mask128 = Vector128.Create(
+        (byte)3, 4, 5, 6, 7, 0, 1, 2, 11, 12, 13, 14, 15, 8, 9, 10);
+
+    private static readonly Vector128<byte> Rot16Mask128 = Vector128.Create(
+        (byte)2, 3, 4, 5, 6, 7, 0, 1, 10, 11, 12, 13, 14, 15, 8, 9);
 #endif
 
     /// <summary>
@@ -575,6 +582,12 @@ internal sealed class Argon2Core
             ApplyBlake2bPermutationAvx2(block);
             return;
         }
+
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        {
+            ApplyBlake2bPermutationAdvSimd(block);
+            return;
+        }
 #endif
         ApplyBlake2bPermutationScalar(block);
     }
@@ -677,6 +690,126 @@ internal sealed class Argon2Core
         c = c + d + Vector256.ShiftLeft(Avx2.Multiply(c.AsUInt32(), d.AsUInt32()), 1);
         b ^= c;
         b = Vector256.ShiftRightLogical(b, 63) | Vector256.ShiftLeft(b, 1); // RotR 63
+    }
+
+    internal static void ApplyBlake2bPermutationAdvSimd(Span<ulong> block)
+    {
+        ref var bRef = ref MemoryMarshal.GetReference(block);
+
+        // Apply column-wise mixing (8 columns of 16 elements each)
+        for (var col = 0; col < 8; col++)
+        {
+            var baseIdx = (nuint)(col * 16);
+            var r0a = Vector128.LoadUnsafe(ref bRef, baseIdx);
+            var r0b = Vector128.LoadUnsafe(ref bRef, baseIdx + 2);
+            var r1a = Vector128.LoadUnsafe(ref bRef, baseIdx + 4);
+            var r1b = Vector128.LoadUnsafe(ref bRef, baseIdx + 6);
+            var r2a = Vector128.LoadUnsafe(ref bRef, baseIdx + 8);
+            var r2b = Vector128.LoadUnsafe(ref bRef, baseIdx + 10);
+            var r3a = Vector128.LoadUnsafe(ref bRef, baseIdx + 12);
+            var r3b = Vector128.LoadUnsafe(ref bRef, baseIdx + 14);
+
+            Blake2bRoundAdvSimd(ref r0a, ref r0b, ref r1a, ref r1b, ref r2a, ref r2b, ref r3a, ref r3b);
+
+            r0a.StoreUnsafe(ref bRef, baseIdx);
+            r0b.StoreUnsafe(ref bRef, baseIdx + 2);
+            r1a.StoreUnsafe(ref bRef, baseIdx + 4);
+            r1b.StoreUnsafe(ref bRef, baseIdx + 6);
+            r2a.StoreUnsafe(ref bRef, baseIdx + 8);
+            r2b.StoreUnsafe(ref bRef, baseIdx + 10);
+            r3a.StoreUnsafe(ref bRef, baseIdx + 12);
+            r3b.StoreUnsafe(ref bRef, baseIdx + 14);
+        }
+
+        // Apply row-wise mixing (8 rows of 16 elements each: 2 elements from each column)
+        for (var row = 0; row < 8; row++)
+        {
+            var o = (nuint)(row * 2);
+            var r0a = Vector128.LoadUnsafe(ref bRef, o);
+            var r0b = Vector128.LoadUnsafe(ref bRef, o + 16);
+            var r1a = Vector128.LoadUnsafe(ref bRef, o + 32);
+            var r1b = Vector128.LoadUnsafe(ref bRef, o + 48);
+            var r2a = Vector128.LoadUnsafe(ref bRef, o + 64);
+            var r2b = Vector128.LoadUnsafe(ref bRef, o + 80);
+            var r3a = Vector128.LoadUnsafe(ref bRef, o + 96);
+            var r3b = Vector128.LoadUnsafe(ref bRef, o + 112);
+
+            Blake2bRoundAdvSimd(ref r0a, ref r0b, ref r1a, ref r1b, ref r2a, ref r2b, ref r3a, ref r3b);
+
+            r0a.StoreUnsafe(ref bRef, o);
+            r0b.StoreUnsafe(ref bRef, o + 16);
+            r1a.StoreUnsafe(ref bRef, o + 32);
+            r1b.StoreUnsafe(ref bRef, o + 48);
+            r2a.StoreUnsafe(ref bRef, o + 64);
+            r2b.StoreUnsafe(ref bRef, o + 80);
+            r3a.StoreUnsafe(ref bRef, o + 96);
+            r3b.StoreUnsafe(ref bRef, o + 112);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Blake2bRoundAdvSimd(
+        ref Vector128<ulong> r0a, ref Vector128<ulong> r0b,
+        ref Vector128<ulong> r1a, ref Vector128<ulong> r1b,
+        ref Vector128<ulong> r2a, ref Vector128<ulong> r2b,
+        ref Vector128<ulong> r3a, ref Vector128<ulong> r3b)
+    {
+        // Column step
+        GBAdvSimd(ref r0a, ref r1a, ref r2a, ref r3a);
+        GBAdvSimd(ref r0b, ref r1b, ref r2b, ref r3b);
+
+        // Diagonalize: rotate 4-element rows left by 1, 2, 3
+        var t1a = AdvSimd.ExtractVector128(r1a, r1b, 1);
+        var t1b = AdvSimd.ExtractVector128(r1b, r1a, 1);
+        (r1a, r1b) = (t1a, t1b);
+
+        (r2a, r2b) = (r2b, r2a);
+
+        var t3a = AdvSimd.ExtractVector128(r3b, r3a, 1);
+        var t3b = AdvSimd.ExtractVector128(r3a, r3b, 1);
+        (r3a, r3b) = (t3a, t3b);
+
+        // Diagonal step
+        GBAdvSimd(ref r0a, ref r1a, ref r2a, ref r3a);
+        GBAdvSimd(ref r0b, ref r1b, ref r2b, ref r3b);
+
+        // Undiagonalize: rotate 4-element rows right by 1, 2, 3
+        t1a = AdvSimd.ExtractVector128(r1b, r1a, 1);
+        t1b = AdvSimd.ExtractVector128(r1a, r1b, 1);
+        (r1a, r1b) = (t1a, t1b);
+
+        (r2a, r2b) = (r2b, r2a);
+
+        t3a = AdvSimd.ExtractVector128(r3a, r3b, 1);
+        t3b = AdvSimd.ExtractVector128(r3b, r3a, 1);
+        (r3a, r3b) = (t3a, t3b);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void GBAdvSimd(
+        ref Vector128<ulong> a,
+        ref Vector128<ulong> b,
+        ref Vector128<ulong> c,
+        ref Vector128<ulong> d)
+    {
+        var rot24 = Rot24Mask128;
+        var rot16 = Rot16Mask128;
+
+        a = AdvSimd.Add(a, AdvSimd.Add(b, AdvSimd.ShiftLeftLogical(AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(a), AdvSimd.ExtractNarrowingLower(b)), 1)));
+        d = AdvSimd.Xor(d, a);
+        d = AdvSimd.ReverseElement32(d).AsUInt64(); // RotR 32
+
+        c = AdvSimd.Add(c, AdvSimd.Add(d, AdvSimd.ShiftLeftLogical(AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(c), AdvSimd.ExtractNarrowingLower(d)), 1)));
+        b = AdvSimd.Xor(b, c);
+        b = AdvSimd.Arm64.VectorTableLookup(b.AsByte(), rot24).AsUInt64(); // RotR 24
+
+        a = AdvSimd.Add(a, AdvSimd.Add(b, AdvSimd.ShiftLeftLogical(AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(a), AdvSimd.ExtractNarrowingLower(b)), 1)));
+        d = AdvSimd.Xor(d, a);
+        d = AdvSimd.Arm64.VectorTableLookup(d.AsByte(), rot16).AsUInt64(); // RotR 16
+
+        c = AdvSimd.Add(c, AdvSimd.Add(d, AdvSimd.ShiftLeftLogical(AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(c), AdvSimd.ExtractNarrowingLower(d)), 1)));
+        b = AdvSimd.Xor(b, c);
+        b = Vector128.ShiftRightLogical(b, 63) | Vector128.ShiftLeft(b, 1); // RotR 63
     }
 #endif
 

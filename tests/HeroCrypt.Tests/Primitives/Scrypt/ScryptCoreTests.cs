@@ -314,6 +314,28 @@ public class ScryptCoreTests
 
             CryptoAssertions.AssertBytesEqual(scalarBuf, sse2Buf);
         }
+
+        [Theory]
+        [InlineData(16, 1)]
+        [InlineData(64, 4)]
+        [InlineData(128, 8)]
+        public void ROMix_AdvSimdMatchesScalarBitForBit(int n, int r)
+        {
+            if (!System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported)
+            {
+                return;
+            }
+
+            var rng = new Random(54321 + r);
+            var scalarBuf = new byte[128 * r];
+            rng.NextBytes(scalarBuf);
+            var neonBuf = (byte[])scalarBuf.Clone();
+
+            ScryptCore.ROMixScalar(scalarBuf, n);
+            ScryptCore.ROMixAdvSimd(neonBuf, n);
+
+            CryptoAssertions.AssertBytesEqual(scalarBuf, neonBuf);
+        }
 #endif
     }
 }

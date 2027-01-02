@@ -591,5 +591,95 @@ public class ChaCha20CoreTests
             // Assert - completing without OOM indicates proper cleanup
             Assert.True(true);
         }
+
+#if NET8_0_OR_GREATER
+        [Fact]
+        public void AdvSimd_MatchesRfc8439BlockAnd4BlockParity()
+        {
+            if (!System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported)
+            {
+                return;
+            }
+
+            // RFC 8439 Section 2.3.2 test vector
+            var key = Convert.FromHexString("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+            var nonce = Convert.FromHexString("000000090000004a00000000");
+            var expectedBlock1 = Convert.FromHexString(
+                "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e");
+
+            var init0 = System.Runtime.Intrinsics.Vector128.Create(0x61707865u, 0x3320646eu, 0x79622d32u, 0x6b206574u);
+            var init1 = System.Runtime.Intrinsics.Vector128.Create(
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(0, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(4, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(8, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(12, 4)));
+            var init2 = System.Runtime.Intrinsics.Vector128.Create(
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(16, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(20, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(24, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(28, 4)));
+            uint n0 = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(nonce.AsSpan(0, 4));
+            uint n1 = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(nonce.AsSpan(4, 4));
+            uint n2 = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(nonce.AsSpan(8, 4));
+
+            ChaCha20Core.ComputeBlockAdvSimd(
+                init0, init1, init2, System.Runtime.Intrinsics.Vector128.Create(1u, n0, n1, n2),
+                out var r0, out var r1, out var r2, out var r3);
+
+            var actualBlock1 = new byte[64];
+            System.Runtime.InteropServices.MemoryMarshal.Write(actualBlock1.AsSpan(0, 16), in r0);
+            System.Runtime.InteropServices.MemoryMarshal.Write(actualBlock1.AsSpan(16, 16), in r1);
+            System.Runtime.InteropServices.MemoryMarshal.Write(actualBlock1.AsSpan(32, 16), in r2);
+            System.Runtime.InteropServices.MemoryMarshal.Write(actualBlock1.AsSpan(48, 16), in r3);
+            CryptoAssertions.AssertBytesEqual(expectedBlock1, actualBlock1);
+
+            ChaCha20Core.Compute4BlocksAdvSimd(
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(0, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(4, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(8, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(12, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(16, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(20, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(24, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(key.AsSpan(28, 4)),
+                n0, n1, n2, 1u,
+                out var u0a, out var u1a, out var u2a, out var u3a,
+                out var u0b, out var u1b, out var u2b, out var u3b,
+                out var u0c, out var u1c, out var u2c, out var u3c,
+                out var u0d, out var u1d, out var u2d, out var u3d);
+
+            var fourBlocks = new byte[256];
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(0, 16), in u0a);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(16, 16), in u0b);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(32, 16), in u0c);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(48, 16), in u0d);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(64, 16), in u1a);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(80, 16), in u1b);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(96, 16), in u1c);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(112, 16), in u1d);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(128, 16), in u2a);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(144, 16), in u2b);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(160, 16), in u2c);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(176, 16), in u2d);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(192, 16), in u3a);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(208, 16), in u3b);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(224, 16), in u3c);
+            System.Runtime.InteropServices.MemoryMarshal.Write(fourBlocks.AsSpan(240, 16), in u3d);
+
+            CryptoAssertions.AssertBytesEqual(expectedBlock1, fourBlocks.AsSpan(0, 64).ToArray());
+            for (uint blockIdx = 1; blockIdx < 4; blockIdx++)
+            {
+                ChaCha20Core.ComputeBlockAdvSimd(
+                    init0, init1, init2, System.Runtime.Intrinsics.Vector128.Create(1u + blockIdx, n0, n1, n2),
+                    out r0, out r1, out r2, out r3);
+                var single = new byte[64];
+                System.Runtime.InteropServices.MemoryMarshal.Write(single.AsSpan(0, 16), in r0);
+                System.Runtime.InteropServices.MemoryMarshal.Write(single.AsSpan(16, 16), in r1);
+                System.Runtime.InteropServices.MemoryMarshal.Write(single.AsSpan(32, 16), in r2);
+                System.Runtime.InteropServices.MemoryMarshal.Write(single.AsSpan(48, 16), in r3);
+                CryptoAssertions.AssertBytesEqual(single, fourBlocks.AsSpan((int)(blockIdx * 64), 64).ToArray());
+            }
+        }
+#endif
     }
 }

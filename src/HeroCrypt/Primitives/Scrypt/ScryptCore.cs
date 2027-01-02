@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 using System.Security.Cryptography;
@@ -301,6 +302,12 @@ internal sealed class ScryptCore
             ROMixSse2(block, n);
             return;
         }
+
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        {
+            ROMixAdvSimd(block, n);
+            return;
+        }
 #endif
         ROMixScalar(block, n);
     }
@@ -485,6 +492,151 @@ internal sealed class ScryptCore
         d2 = Sse2.Shuffle(c, 0x4E);
         d3 = Sse2.Shuffle(b, 0x93);
     }
+
+    internal static void ROMixAdvSimd(Span<byte> block, int n)
+    {
+        var wordCount = block.Length >> 2;
+        var vLen = checked(n * wordCount);
+        var vArr = ArrayPool<uint>.Shared.Rent(vLen);
+        var xArr = ArrayPool<uint>.Shared.Rent(wordCount);
+        var yArr = ArrayPool<uint>.Shared.Rent(wordCount);
+        var r = wordCount >> 5;
+        var mask = (uint)(n - 1);
+
+        try
+        {
+            var v = vArr.AsSpan(0, vLen);
+            var x = xArr.AsSpan(0, wordCount);
+            var y = yArr.AsSpan(0, wordCount);
+
+            for (var i = 0; i < wordCount; i++)
+            {
+                x[i] = BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(i << 2, 4));
+            }
+
+            // Diagonalize every 16-word chunk once before entering ROMix loops
+            for (var off = 0; off < wordCount; off += 16)
+            {
+                DiagonalizeBlock(x.Slice(off, 16));
+            }
+
+            for (var i = 0; i < n; i++)
+            {
+                x.CopyTo(v.Slice(i * wordCount, wordCount));
+                BlockMixAdvSimd(x, y, r);
+                (xArr, yArr) = (yArr, xArr);
+                x = xArr.AsSpan(0, wordCount);
+                y = yArr.AsSpan(0, wordCount);
+            }
+
+            var lastChunkOffset = wordCount - 16;
+            for (var i = 0; i < n; i++)
+            {
+                var j = (int)(x[lastChunkOffset] & mask);
+                XorWords(x, v.Slice(j * wordCount, wordCount));
+                BlockMixAdvSimd(x, y, r);
+                (xArr, yArr) = (yArr, xArr);
+                x = xArr.AsSpan(0, wordCount);
+                y = yArr.AsSpan(0, wordCount);
+            }
+
+            for (var off = 0; off < wordCount; off += 16)
+            {
+                UndiagonalizeBlock(x.Slice(off, 16));
+            }
+
+            for (var i = 0; i < wordCount; i++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(block.Slice(i << 2, 4), x[i]);
+            }
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(vArr.AsSpan(0, vLen)));
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(xArr.AsSpan(0, wordCount)));
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(yArr.AsSpan(0, wordCount)));
+            ArrayPool<uint>.Shared.Return(vArr);
+            ArrayPool<uint>.Shared.Return(xArr);
+            ArrayPool<uint>.Shared.Return(yArr);
+        }
+    }
+
+    private static void BlockMixAdvSimd(ReadOnlySpan<uint> input, Span<uint> output, int r)
+    {
+        ref var inRef = ref MemoryMarshal.GetReference(input);
+        ref var outRef = ref MemoryMarshal.GetReference(output);
+        var chunks = 2 * r;
+        var lastOff = (nuint)((chunks - 1) * 16);
+
+        var d0 = Vector128.LoadUnsafe(ref inRef, lastOff);
+        var d1 = Vector128.LoadUnsafe(ref inRef, lastOff + 4);
+        var d2 = Vector128.LoadUnsafe(ref inRef, lastOff + 8);
+        var d3 = Vector128.LoadUnsafe(ref inRef, lastOff + 12);
+
+        for (var i = 0; i < chunks; i++)
+        {
+            var inOff = (nuint)(i * 16);
+            d0 = AdvSimd.Xor(d0, Vector128.LoadUnsafe(ref inRef, inOff));
+            d1 = AdvSimd.Xor(d1, Vector128.LoadUnsafe(ref inRef, inOff + 4));
+            d2 = AdvSimd.Xor(d2, Vector128.LoadUnsafe(ref inRef, inOff + 8));
+            d3 = AdvSimd.Xor(d3, Vector128.LoadUnsafe(ref inRef, inOff + 12));
+
+            var o0 = d0;
+            var o1 = d1;
+            var o2 = d2;
+            var o3 = d3;
+
+            SalsaDoubleRoundDiagAdvSimd(ref d0, ref d1, ref d2, ref d3);
+            SalsaDoubleRoundDiagAdvSimd(ref d0, ref d1, ref d2, ref d3);
+            SalsaDoubleRoundDiagAdvSimd(ref d0, ref d1, ref d2, ref d3);
+            SalsaDoubleRoundDiagAdvSimd(ref d0, ref d1, ref d2, ref d3);
+
+            d0 = AdvSimd.Add(d0, o0);
+            d1 = AdvSimd.Add(d1, o1);
+            d2 = AdvSimd.Add(d2, o2);
+            d3 = AdvSimd.Add(d3, o3);
+
+            var outOff = (nuint)(((i & 1) == 0 ? i >> 1 : r + (i >> 1)) * 16);
+            d0.StoreUnsafe(ref outRef, outOff);
+            d1.StoreUnsafe(ref outRef, outOff + 4);
+            d2.StoreUnsafe(ref outRef, outOff + 8);
+            d3.StoreUnsafe(ref outRef, outOff + 12);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SalsaDoubleRoundDiagAdvSimd(
+        ref Vector128<uint> d0,
+        ref Vector128<uint> d1,
+        ref Vector128<uint> d2,
+        ref Vector128<uint> d3)
+    {
+        var t = AdvSimd.Add(d0, d3);
+        d1 = AdvSimd.Xor(d1, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 7), AdvSimd.ShiftRightLogical(t, 25)));
+        t = AdvSimd.Add(d1, d0);
+        d2 = AdvSimd.Xor(d2, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 9), AdvSimd.ShiftRightLogical(t, 23)));
+        t = AdvSimd.Add(d2, d1);
+        d3 = AdvSimd.Xor(d3, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 13), AdvSimd.ShiftRightLogical(t, 19)));
+        t = AdvSimd.Add(d3, d2);
+        d0 = AdvSimd.Xor(d0, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 18), AdvSimd.ShiftRightLogical(t, 14)));
+
+        var b = AdvSimd.ExtractVector128(d3, d3, 1);
+        var c = AdvSimd.ExtractVector128(d2, d2, 2);
+        var d = AdvSimd.ExtractVector128(d1, d1, 3);
+
+        t = AdvSimd.Add(d0, d);
+        b = AdvSimd.Xor(b, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 7), AdvSimd.ShiftRightLogical(t, 25)));
+        t = AdvSimd.Add(b, d0);
+        c = AdvSimd.Xor(c, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 9), AdvSimd.ShiftRightLogical(t, 23)));
+        t = AdvSimd.Add(c, b);
+        d = AdvSimd.Xor(d, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 13), AdvSimd.ShiftRightLogical(t, 19)));
+        t = AdvSimd.Add(d, c);
+        d0 = AdvSimd.Xor(d0, AdvSimd.Or(AdvSimd.ShiftLeftLogical(t, 18), AdvSimd.ShiftRightLogical(t, 14)));
+
+        d1 = AdvSimd.ExtractVector128(d, d, 1);
+        d2 = AdvSimd.ExtractVector128(c, c, 2);
+        d3 = AdvSimd.ExtractVector128(b, b, 3);
+    }
 #endif
 
     internal static void ROMixScalar(Span<byte> block, int n)
@@ -616,6 +768,25 @@ internal sealed class ScryptCore
             for (; i + 8 <= dst.Length; i += 8)
             {
                 (Vector256.LoadUnsafe(ref dstRef, (nuint)i) ^ Vector256.LoadUnsafe(ref srcRef, (nuint)i))
+                    .StoreUnsafe(ref dstRef, (nuint)i);
+            }
+
+            for (; i < dst.Length; i++)
+            {
+                dst[i] ^= src[i];
+            }
+
+            return;
+        }
+
+        if (Vector128.IsHardwareAccelerated)
+        {
+            ref var dstRef = ref MemoryMarshal.GetReference(dst);
+            ref var srcRef = ref MemoryMarshal.GetReference(src);
+            var i = 0;
+            for (; i + 4 <= dst.Length; i += 4)
+            {
+                (Vector128.LoadUnsafe(ref dstRef, (nuint)i) ^ Vector128.LoadUnsafe(ref srcRef, (nuint)i))
                     .StoreUnsafe(ref dstRef, (nuint)i);
             }
 

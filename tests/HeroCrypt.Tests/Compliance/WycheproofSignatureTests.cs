@@ -308,4 +308,33 @@ public class WycheproofSignatureTests
 
         Assert.Equal(expectedCount, seen);
     }
+
+    [Fact]
+    public void Rsa_UnreducedSignature_RejectedAcrossPlatforms()
+    {
+        var (pkcs8, spki) = Crypto.GenerateRsaKeyPair(2048);
+        var msg = "canonical RSA signature test"u8;
+
+        using var rsa = RSA.Create();
+        rsa.ImportSubjectPublicKeyInfo(spki, out _);
+        var modulus = rsa.ExportParameters(includePrivateParameters: false).Modulus!;
+        Assert.Equal(256, modulus.Length);
+
+        var maxBytes = new byte[modulus.Length];
+        maxBytes.AsSpan().Fill(0xFF);
+
+        using var handle = RsaKeyHandle.ImportPublicKey(spki);
+        using var privHandle = RsaKeyHandle.ImportPrivateKey(pkcs8);
+
+        foreach (var padding in new[] { RSASignaturePadding.Pkcs1, RSASignaturePadding.Pss })
+        {
+            Assert.False(Crypto.VerifyRsa(spki, msg, modulus, HashAlgorithmName.SHA256, padding));
+            Assert.False(Crypto.VerifyRsa(spki, msg, maxBytes, HashAlgorithmName.SHA256, padding));
+            Assert.False(handle.Verify(msg, modulus, HashAlgorithmName.SHA256, padding));
+            Assert.False(handle.Verify(msg, maxBytes, HashAlgorithmName.SHA256, padding));
+            Assert.False(privHandle.Verify(msg, modulus, HashAlgorithmName.SHA256, padding));
+            Assert.False(Crypto.VerifyRsa(rsa, msg, modulus, HashAlgorithmName.SHA256, padding));
+            Assert.False(Crypto.VerifyRsa(rsa, msg, maxBytes, HashAlgorithmName.SHA256, padding));
+        }
+    }
 }

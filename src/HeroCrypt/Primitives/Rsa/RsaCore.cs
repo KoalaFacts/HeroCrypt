@@ -157,11 +157,172 @@ internal sealed class RsaCore
     {
         ValidateSignVerifyParameters(hashAlgorithm, padding);
 
-        var (rsa, keySizeBits) = ImportPublicKeyInstance(spkiPublicKey);
-        using (rsa)
+        if (spkiPublicKey.IsEmpty)
         {
-            return VerifyValidatedInstance(rsa, (keySizeBits + 7) / 8, data, signature, hashAlgorithm, padding);
+            throw new ArgumentException("RSA public key cannot be empty.", nameof(spkiPublicKey));
         }
+
+#if NETSTANDARD
+        var parameters = Asn1KeyCodec.DecodeRsaSubjectPublicKeyInfo(spkiPublicKey);
+        var rsa = RSA.Create();
+        try
+        {
+            rsa.ImportParameters(parameters);
+            var keySize = rsa.KeySize;
+            ValidateMinimumKeySize(keySize);
+            if (parameters.Modulus is null || !IsCanonicalSignature(signature, parameters.Modulus))
+            {
+                return false;
+            }
+
+            return VerifyValidatedInstance(rsa, (keySize + 7) / 8, data, signature, hashAlgorithm, padding, parameters.Modulus);
+        }
+        finally
+        {
+            rsa.Dispose();
+        }
+#else
+        var keySizeBits = Asn1KeyCodec.ValidateRsaSubjectPublicKeyInfo(spkiPublicKey, out var modulus);
+        if (!IsCanonicalSignature(signature, modulus))
+        {
+            return false;
+        }
+
+        var rsa = RSA.Create();
+        try
+        {
+            rsa.ImportSubjectPublicKeyInfo(spkiPublicKey, out var bytesRead);
+            if (bytesRead != spkiPublicKey.Length)
+            {
+                throw new KeyFormatException(
+                    KeyValidationFailureReason.TrailingBytes,
+                    "RSA SubjectPublicKeyInfo public key contains trailing bytes.");
+            }
+
+            return VerifyValidatedInstance(rsa, (keySizeBits + 7) / 8, data, signature, hashAlgorithm, padding, modulus);
+        }
+        finally
+        {
+            rsa.Dispose();
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="signature"/> has the exact modulus byte length
+    /// and represents a canonical integer strictly less than <paramref name="modulus"/> (<c>0 &lt;= s &lt; n</c>).
+    /// Rejects unreduced malleable signatures accepted by some OS providers (for example Apple Security.framework).
+    /// </summary>
+    internal static bool IsCanonicalSignature(ReadOnlySpan<byte> signature, ReadOnlySpan<byte> modulus) =>
+        signature.Length == modulus.Length && signature.SequenceCompareTo(modulus) < 0;
+
+    /// <summary>
+    /// Imports and strictly validates a DER-encoded PKCS#8 RSA private key into a reusable <see cref="RSA"/> instance
+    /// and returns its canonical big-endian unsigned modulus bytes.
+    /// </summary>
+    internal static (RSA Key, int KeySizeBits, byte[] Modulus) ImportPrivateKeyInstanceWithModulus(ReadOnlySpan<byte> pkcs8PrivateKey)
+    {
+        if (pkcs8PrivateKey.IsEmpty)
+        {
+            throw new ArgumentException("RSA private key cannot be empty.", nameof(pkcs8PrivateKey));
+        }
+
+#if NETSTANDARD
+        var parameters = Asn1KeyCodec.DecodeRsaPkcs8PrivateKey(pkcs8PrivateKey);
+        RSA? rsa = null;
+        try
+        {
+            rsa = RSA.Create();
+            rsa.ImportParameters(parameters);
+            var keySize = rsa.KeySize;
+            ValidateMinimumKeySize(keySize);
+            var modulus = parameters.Modulus ?? throw new KeyFormatException(
+                KeyValidationFailureReason.MalformedEncoding,
+                "RSA private key is missing modulus.");
+            var result = rsa;
+            rsa = null;
+            return (result, keySize, modulus);
+        }
+        finally
+        {
+            rsa?.Dispose();
+            Asn1KeyCodec.ClearRsaParameters(ref parameters);
+        }
+#else
+        var keySizeBits = Asn1KeyCodec.ValidateRsaPkcs8PrivateKey(pkcs8PrivateKey, out var modulusSpan);
+        var modulus = modulusSpan.ToArray();
+        var rsa = RSA.Create();
+        try
+        {
+            rsa.ImportPkcs8PrivateKey(pkcs8PrivateKey, out var bytesRead);
+            if (bytesRead != pkcs8PrivateKey.Length)
+            {
+                throw new KeyFormatException(
+                    KeyValidationFailureReason.TrailingBytes,
+                    "RSA PKCS#8 private key contains trailing bytes.");
+            }
+
+            return (rsa, keySizeBits, modulus);
+        }
+        catch
+        {
+            rsa.Dispose();
+            throw;
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Imports and strictly validates a DER-encoded SubjectPublicKeyInfo RSA public key into a reusable <see cref="RSA"/> instance
+    /// and returns its canonical big-endian unsigned modulus bytes.
+    /// </summary>
+    internal static (RSA Key, int KeySizeBits, byte[] Modulus) ImportPublicKeyInstanceWithModulus(ReadOnlySpan<byte> spkiPublicKey)
+    {
+        if (spkiPublicKey.IsEmpty)
+        {
+            throw new ArgumentException("RSA public key cannot be empty.", nameof(spkiPublicKey));
+        }
+
+#if NETSTANDARD
+        var parameters = Asn1KeyCodec.DecodeRsaSubjectPublicKeyInfo(spkiPublicKey);
+        var rsa = RSA.Create();
+        try
+        {
+            rsa.ImportParameters(parameters);
+            var keySize = rsa.KeySize;
+            ValidateMinimumKeySize(keySize);
+            var modulus = parameters.Modulus ?? throw new KeyFormatException(
+                KeyValidationFailureReason.MalformedEncoding,
+                "RSA public key is missing modulus.");
+            return (rsa, keySize, modulus);
+        }
+        catch
+        {
+            rsa.Dispose();
+            throw;
+        }
+#else
+        var keySizeBits = Asn1KeyCodec.ValidateRsaSubjectPublicKeyInfo(spkiPublicKey, out var modulusSpan);
+        var modulus = modulusSpan.ToArray();
+        var rsa = RSA.Create();
+        try
+        {
+            rsa.ImportSubjectPublicKeyInfo(spkiPublicKey, out var bytesRead);
+            if (bytesRead != spkiPublicKey.Length)
+            {
+                throw new KeyFormatException(
+                    KeyValidationFailureReason.TrailingBytes,
+                    "RSA SubjectPublicKeyInfo public key contains trailing bytes.");
+            }
+
+            return (rsa, keySizeBits, modulus);
+        }
+        catch
+        {
+            rsa.Dispose();
+            throw;
+        }
+#endif
     }
 
     /// <summary>
@@ -345,12 +506,31 @@ internal sealed class RsaCore
         ReadOnlySpan<byte> data,
         ReadOnlySpan<byte> signature,
         HashAlgorithmName hashAlgorithm,
-        RSASignaturePadding padding)
+        RSASignaturePadding padding,
+        ReadOnlySpan<byte> modulus = default)
     {
         if (signature.Length != signatureSizeInBytes)
         {
             return false;
         }
+
+        if (!modulus.IsEmpty)
+        {
+            if (!IsCanonicalSignature(signature, modulus))
+            {
+                return false;
+            }
+        }
+#if !NETSTANDARD
+        else if (OperatingSystem.IsMacOS())
+        {
+            var exportedModulus = rsa.ExportParameters(includePrivateParameters: false).Modulus;
+            if (exportedModulus is null || !IsCanonicalSignature(signature, exportedModulus))
+            {
+                return false;
+            }
+        }
+#endif
 
 #if NETSTANDARD2_0
         return rsa.VerifyData(data.ToArray(), signature.ToArray(), hashAlgorithm, padding);

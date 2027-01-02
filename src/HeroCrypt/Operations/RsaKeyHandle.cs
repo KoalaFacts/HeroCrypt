@@ -29,11 +29,13 @@ namespace HeroCrypt.Operations;
 public sealed class RsaKeyHandle : IDisposable
 {
     private RSA? key;
+    private readonly byte[] modulus;
     private HandleRefCount refCount = HandleRefCount.Create();
 
-    private RsaKeyHandle(RSA key, int keySizeBits, bool hasPrivateKey)
+    private RsaKeyHandle(RSA key, int keySizeBits, bool hasPrivateKey, byte[] modulus)
     {
         this.key = key;
+        this.modulus = modulus;
         KeySizeBits = keySizeBits;
         SignatureSizeInBytes = (keySizeBits + 7) / 8;
         HasPrivateKey = hasPrivateKey;
@@ -64,8 +66,8 @@ public sealed class RsaKeyHandle : IDisposable
     /// <exception cref="KeyFormatException">Thrown when the DER encoding is malformed, contains trailing bytes, or has a modulus below 2048 bits.</exception>
     public static RsaKeyHandle ImportPrivateKey(ReadOnlySpan<byte> pkcs8PrivateKey)
     {
-        var (rsa, keySizeBits) = RsaCore.ImportPrivateKeyInstance(pkcs8PrivateKey);
-        return new RsaKeyHandle(rsa, keySizeBits, hasPrivateKey: true);
+        var (rsa, keySizeBits, modulus) = RsaCore.ImportPrivateKeyInstanceWithModulus(pkcs8PrivateKey);
+        return new RsaKeyHandle(rsa, keySizeBits, hasPrivateKey: true, modulus);
     }
 
     /// <summary>
@@ -78,8 +80,8 @@ public sealed class RsaKeyHandle : IDisposable
     /// <exception cref="KeyFormatException">Thrown when the DER encoding is malformed, contains trailing bytes, or has a modulus below 2048 bits.</exception>
     public static RsaKeyHandle ImportPublicKey(ReadOnlySpan<byte> spkiPublicKey)
     {
-        var (rsa, keySizeBits) = RsaCore.ImportPublicKeyInstance(spkiPublicKey);
-        return new RsaKeyHandle(rsa, keySizeBits, hasPrivateKey: false);
+        var (rsa, keySizeBits, modulus) = RsaCore.ImportPublicKeyInstanceWithModulus(spkiPublicKey);
+        return new RsaKeyHandle(rsa, keySizeBits, hasPrivateKey: false, modulus);
     }
 
     /// <summary>
@@ -183,7 +185,7 @@ public sealed class RsaKeyHandle : IDisposable
         try
         {
             RsaCore.ValidateSignVerifyParameters(hashAlgorithm, padding);
-            return RsaCore.VerifyValidatedInstance(key!, SignatureSizeInBytes, data, signature, hashAlgorithm, padding);
+            return RsaCore.VerifyValidatedInstance(key!, SignatureSizeInBytes, data, signature, hashAlgorithm, padding, modulus);
         }
         finally
         {

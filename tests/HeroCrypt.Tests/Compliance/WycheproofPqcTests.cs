@@ -65,7 +65,7 @@ public class WycheproofPqcTests
                         WycheproofCorpusLoader.FormatFailure(file, test, "ManagedMLKem decapsulated shared secret mismatch"));
 
 #if NET10_0_OR_GREATER
-                    if (System.Security.Cryptography.MLKem.IsSupported)
+                    if (MLKem.IsSupported)
                     {
                         using var native = nativeCore.ImportPrivateSeed(level, seed);
                         native.Decapsulate(ct, sharedSecret);

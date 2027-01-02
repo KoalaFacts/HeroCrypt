@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 #if NET5_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -18,7 +19,7 @@ public static class SimdConstantTimeOperations
     /// Checks if SIMD acceleration is available
     /// </summary>
 #if NET5_0_OR_GREATER
-    public static bool IsAvailable => Avx2.IsSupported || Avx.IsSupported || Sse2.IsSupported;
+    public static bool IsAvailable => Avx2.IsSupported || Avx.IsSupported || Sse2.IsSupported || AdvSimd.Arm64.IsSupported;
 #else
     public static bool IsAvailable => false;
 #endif
@@ -112,6 +113,23 @@ public static class SimdConstantTimeOperations
                 result128 = Sse2.Or(result128, accumulator128);
             }
 
+            // Process 16-byte chunks with ARM64 NEON
+            if (AdvSimd.Arm64.IsSupported && (length - offset) >= 16)
+            {
+                var accumulator128 = Vector128<byte>.Zero;
+                var chunks = (length - offset) / 16;
+                for (var i = 0; i < chunks; i++)
+                {
+                    var vecA = AdvSimd.LoadVector128(ptrA + offset);
+                    var vecB = AdvSimd.LoadVector128(ptrB + offset);
+                    var diff = AdvSimd.Xor(vecA, vecB);
+                    accumulator128 = AdvSimd.Or(accumulator128, diff);
+                    offset += 16;
+                }
+
+                result128 = AdvSimd.Or(result128, accumulator128);
+            }
+
             // Process remaining bytes
             byte scalarAccumulator = 0;
             for (var i = offset; i < length; i++)
@@ -119,15 +137,20 @@ public static class SimdConstantTimeOperations
                 scalarAccumulator |= (byte)(ptrA[i] ^ ptrB[i]);
             }
 
-            // Reduce 128-bit result to scalar (SSE2 is always available when we reach here via IsAvailable)
-            // Horizontal OR reduction
-            var temp = Sse2.Or(result128, Sse2.ShiftRightLogical128BitLane(result128, 8));
-            temp = Sse2.Or(temp, Sse2.ShiftRightLogical128BitLane(temp, 4));
-            temp = Sse2.Or(temp, Sse2.ShiftRightLogical128BitLane(temp, 2));
-            temp = Sse2.Or(temp, Sse2.ShiftRightLogical128BitLane(temp, 1));
+            if (Sse2.IsSupported)
+            {
+                // Horizontal OR reduction
+                var temp = Sse2.Or(result128, Sse2.ShiftRightLogical128BitLane(result128, 8));
+                temp = Sse2.Or(temp, Sse2.ShiftRightLogical128BitLane(temp, 4));
+                temp = Sse2.Or(temp, Sse2.ShiftRightLogical128BitLane(temp, 2));
+                temp = Sse2.Or(temp, Sse2.ShiftRightLogical128BitLane(temp, 1));
 
-            var finalResult = Sse2.Extract(temp.AsUInt16(), 0);
-            return (finalResult | scalarAccumulator) == 0;
+                var finalResult = Sse2.Extract(temp.AsUInt16(), 0);
+                return (finalResult | scalarAccumulator) == 0;
+            }
+
+            var neonMax = AdvSimd.Arm64.MaxAcross(result128).ToScalar();
+            return (neonMax | scalarAccumulator) == 0;
         }
     }
 #endif
@@ -230,6 +253,27 @@ public static class SimdConstantTimeOperations
                 }
             }
 
+            // Process 16-byte chunks with ARM64 NEON
+            if (AdvSimd.Arm64.IsSupported && (length - offset) >= 16)
+            {
+                var conditionMask128 = Vector128.Create(mask);
+                var chunks = (length - offset) / 16;
+                for (var i = 0; i < chunks; i++)
+                {
+                    var srcVec = AdvSimd.LoadVector128(ptrSrc + offset);
+                    var dstVec = AdvSimd.LoadVector128(ptrDst + offset);
+
+                    // Conditional select: (condition & src) | (dst & ~condition)
+                    var selected = AdvSimd.Or(
+                        AdvSimd.And(conditionMask128, srcVec),
+                        AdvSimd.BitwiseClear(dstVec, conditionMask128)
+                    );
+
+                    AdvSimd.Store(ptrDst + offset, selected);
+                    offset += 16;
+                }
+            }
+
             // Process remaining bytes with scalar operations
             for (var i = offset; i < length; i++)
             {
@@ -296,6 +340,18 @@ public static class SimdConstantTimeOperations
                 for (var i = 0; i < chunks; i++)
                 {
                     Sse2.Store(ptr + offset, zero128);
+                    offset += 16;
+                }
+            }
+
+            // Clear 16-byte chunks with ARM64 NEON
+            if (AdvSimd.Arm64.IsSupported && (length - offset) >= 16)
+            {
+                var zero128 = Vector128<byte>.Zero;
+                var chunks = (length - offset) / 16;
+                for (var i = 0; i < chunks; i++)
+                {
+                    AdvSimd.Store(ptr + offset, zero128);
                     offset += 16;
                 }
             }
@@ -385,6 +441,20 @@ public static class SimdConstantTimeOperations
                     var vecB = Sse2.LoadVector128(ptrB + offset);
                     var xorResult = Sse2.Xor(vecA, vecB);
                     Sse2.Store(ptrResult + offset, xorResult);
+                    offset += 16;
+                }
+            }
+
+            // Process 16-byte chunks with ARM64 NEON
+            if (AdvSimd.Arm64.IsSupported && (length - offset) >= 16)
+            {
+                var chunks = (length - offset) / 16;
+                for (var i = 0; i < chunks; i++)
+                {
+                    var vecA = AdvSimd.LoadVector128(ptrA + offset);
+                    var vecB = AdvSimd.LoadVector128(ptrB + offset);
+                    var xorResult = AdvSimd.Xor(vecA, vecB);
+                    AdvSimd.Store(ptrResult + offset, xorResult);
                     offset += 16;
                 }
             }

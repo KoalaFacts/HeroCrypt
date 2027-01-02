@@ -632,5 +632,46 @@ public class ManagedSlhDsaTests
             }
         }
     }
+
+    [Fact]
+    public void KeccakCore_Permute2AdvSimd_MatchesScalar()
+    {
+        if (!System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported)
+        {
+            return;
+        }
+
+        var rng = new Random(202607);
+        var scalarStates = new ulong[2][];
+        var vecState = new System.Runtime.Intrinsics.Vector128<ulong>[25];
+
+        for (var lane = 0; lane < 2; lane++)
+        {
+            scalarStates[lane] = new ulong[25];
+            var raw = new byte[25 * 8];
+            rng.NextBytes(raw);
+            Buffer.BlockCopy(raw, 0, scalarStates[lane], 0, raw.Length);
+        }
+
+        for (var i = 0; i < vecState.Length; i++)
+        {
+            vecState[i] = System.Runtime.Intrinsics.Vector128.Create(scalarStates[0][i], scalarStates[1][i]);
+        }
+
+        for (var lane = 0; lane < 2; lane++)
+        {
+            HeroCrypt.Primitives.Sha.KeccakCore.Permute(scalarStates[lane]);
+        }
+
+        HeroCrypt.Primitives.Sha.KeccakCore.Permute2AdvSimd(vecState);
+
+        for (var lane = 0; lane < 2; lane++)
+        {
+            for (var i = 0; i < vecState.Length; i++)
+            {
+                Assert.Equal(scalarStates[lane][i], System.Runtime.Intrinsics.Vector128.GetElement(vecState[i], lane));
+            }
+        }
+    }
 #endif
 }

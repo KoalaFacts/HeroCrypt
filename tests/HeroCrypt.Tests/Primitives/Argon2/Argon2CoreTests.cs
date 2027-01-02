@@ -355,6 +355,32 @@ public class Argon2CoreTests
 
             Assert.Equal(scalarBlock, avx2Block);
         }
+
+        [Fact]
+        public void ApplyBlake2bPermutation_AdvSimdMatchesScalarBitForBit()
+        {
+            if (!System.Runtime.Intrinsics.Arm.AdvSimd.Arm64.IsSupported)
+            {
+                return;
+            }
+
+            var rng = new Random(12345);
+            var scalarBlock = new ulong[128];
+            var neonBlock = new ulong[128];
+            for (var i = 0; i < scalarBlock.Length; i++)
+            {
+                var lo = (uint)rng.Next();
+                var hi = (uint)rng.Next();
+                var val = ((ulong)hi << 32) | lo;
+                scalarBlock[i] = val;
+                neonBlock[i] = val;
+            }
+
+            Argon2Core.ApplyBlake2bPermutationScalar(scalarBlock);
+            Argon2Core.ApplyBlake2bPermutationAdvSimd(neonBlock);
+
+            Assert.Equal(scalarBlock, neonBlock);
+        }
 #endif
     }
 

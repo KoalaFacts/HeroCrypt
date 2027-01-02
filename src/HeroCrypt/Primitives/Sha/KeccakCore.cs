@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 using HeroCrypt.Security;
@@ -508,6 +509,105 @@ internal static class KeccakCore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<ulong> RotateLeft4(Vector256<ulong> value, int shift) =>
         Vector256.ShiftLeft(value, shift) | Vector256.ShiftRightLogical(value, 64 - shift);
+
+    /// <summary>
+    /// Executes 2 independent Keccak-f[1600] permutations in parallel using ARM64 NEON <see cref="Vector128{UInt64}"/> lanes.
+    /// </summary>
+    internal static void Permute2AdvSimd(Span<Vector128<ulong>> state)
+    {
+        Span<Vector128<ulong>> e = stackalloc Vector128<ulong>[StateLanes];
+        ref var aRef = ref MemoryMarshal.GetReference(state);
+        ref var eRef = ref MemoryMarshal.GetReference(e);
+        try
+        {
+            for (var round = 0; round < 24; round += 2)
+            {
+                KeccakRound2AdvSimd(ref aRef, ref eRef, RoundConstants[round]);
+                KeccakRound2AdvSimd(ref eRef, ref aRef, RoundConstants[round + 1]);
+            }
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(e));
+        }
+    }
+
+    private static void KeccakRound2AdvSimd(
+        ref Vector128<ulong> src,
+        ref Vector128<ulong> dst,
+        ulong roundConstant)
+    {
+        var bca = AdvSimd.Xor(AdvSimd.Xor(AdvSimd.Xor(Unsafe.Add(ref src, 0), Unsafe.Add(ref src, 5)), AdvSimd.Xor(Unsafe.Add(ref src, 10), Unsafe.Add(ref src, 15))), Unsafe.Add(ref src, 20));
+        var bce = AdvSimd.Xor(AdvSimd.Xor(AdvSimd.Xor(Unsafe.Add(ref src, 1), Unsafe.Add(ref src, 6)), AdvSimd.Xor(Unsafe.Add(ref src, 11), Unsafe.Add(ref src, 16))), Unsafe.Add(ref src, 21));
+        var bci = AdvSimd.Xor(AdvSimd.Xor(AdvSimd.Xor(Unsafe.Add(ref src, 2), Unsafe.Add(ref src, 7)), AdvSimd.Xor(Unsafe.Add(ref src, 12), Unsafe.Add(ref src, 17))), Unsafe.Add(ref src, 22));
+        var bco = AdvSimd.Xor(AdvSimd.Xor(AdvSimd.Xor(Unsafe.Add(ref src, 3), Unsafe.Add(ref src, 8)), AdvSimd.Xor(Unsafe.Add(ref src, 13), Unsafe.Add(ref src, 18))), Unsafe.Add(ref src, 23));
+        var bcu = AdvSimd.Xor(AdvSimd.Xor(AdvSimd.Xor(Unsafe.Add(ref src, 4), Unsafe.Add(ref src, 9)), AdvSimd.Xor(Unsafe.Add(ref src, 14), Unsafe.Add(ref src, 19))), Unsafe.Add(ref src, 24));
+
+        var da = AdvSimd.Xor(bcu, RotateLeft2(bce, 1));
+        var de = AdvSimd.Xor(bca, RotateLeft2(bci, 1));
+        var di = AdvSimd.Xor(bce, RotateLeft2(bco, 1));
+        var @do = AdvSimd.Xor(bci, RotateLeft2(bcu, 1));
+        var du = AdvSimd.Xor(bco, RotateLeft2(bca, 1));
+
+        var b0 = AdvSimd.Xor(Unsafe.Add(ref src, 0), da);
+        var b1 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 6), de), 44);
+        var b2 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 12), di), 43);
+        var b3 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 18), @do), 21);
+        var b4 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 24), du), 14);
+        Unsafe.Add(ref dst, 0) = AdvSimd.Xor(AdvSimd.Xor(b0, AdvSimd.BitwiseClear(b2, b1)), Vector128.Create(roundConstant));
+        Unsafe.Add(ref dst, 1) = AdvSimd.Xor(b1, AdvSimd.BitwiseClear(b3, b2));
+        Unsafe.Add(ref dst, 2) = AdvSimd.Xor(b2, AdvSimd.BitwiseClear(b4, b3));
+        Unsafe.Add(ref dst, 3) = AdvSimd.Xor(b3, AdvSimd.BitwiseClear(b0, b4));
+        Unsafe.Add(ref dst, 4) = AdvSimd.Xor(b4, AdvSimd.BitwiseClear(b1, b0));
+
+        b0 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 3), @do), 28);
+        b1 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 9), du), 20);
+        b2 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 10), da), 3);
+        b3 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 16), de), 45);
+        b4 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 22), di), 61);
+        Unsafe.Add(ref dst, 5) = AdvSimd.Xor(b0, AdvSimd.BitwiseClear(b2, b1));
+        Unsafe.Add(ref dst, 6) = AdvSimd.Xor(b1, AdvSimd.BitwiseClear(b3, b2));
+        Unsafe.Add(ref dst, 7) = AdvSimd.Xor(b2, AdvSimd.BitwiseClear(b4, b3));
+        Unsafe.Add(ref dst, 8) = AdvSimd.Xor(b3, AdvSimd.BitwiseClear(b0, b4));
+        Unsafe.Add(ref dst, 9) = AdvSimd.Xor(b4, AdvSimd.BitwiseClear(b1, b0));
+
+        b0 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 1), de), 1);
+        b1 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 7), di), 6);
+        b2 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 13), @do), 25);
+        b3 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 19), du), 8);
+        b4 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 20), da), 18);
+        Unsafe.Add(ref dst, 10) = AdvSimd.Xor(b0, AdvSimd.BitwiseClear(b2, b1));
+        Unsafe.Add(ref dst, 11) = AdvSimd.Xor(b1, AdvSimd.BitwiseClear(b3, b2));
+        Unsafe.Add(ref dst, 12) = AdvSimd.Xor(b2, AdvSimd.BitwiseClear(b4, b3));
+        Unsafe.Add(ref dst, 13) = AdvSimd.Xor(b3, AdvSimd.BitwiseClear(b0, b4));
+        Unsafe.Add(ref dst, 14) = AdvSimd.Xor(b4, AdvSimd.BitwiseClear(b1, b0));
+
+        b0 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 4), du), 27);
+        b1 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 5), da), 36);
+        b2 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 11), de), 10);
+        b3 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 17), di), 15);
+        b4 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 23), @do), 56);
+        Unsafe.Add(ref dst, 15) = AdvSimd.Xor(b0, AdvSimd.BitwiseClear(b2, b1));
+        Unsafe.Add(ref dst, 16) = AdvSimd.Xor(b1, AdvSimd.BitwiseClear(b3, b2));
+        Unsafe.Add(ref dst, 17) = AdvSimd.Xor(b2, AdvSimd.BitwiseClear(b4, b3));
+        Unsafe.Add(ref dst, 18) = AdvSimd.Xor(b3, AdvSimd.BitwiseClear(b0, b4));
+        Unsafe.Add(ref dst, 19) = AdvSimd.Xor(b4, AdvSimd.BitwiseClear(b1, b0));
+
+        b0 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 2), di), 62);
+        b1 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 8), @do), 55);
+        b2 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 14), du), 39);
+        b3 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 15), da), 41);
+        b4 = RotateLeft2(AdvSimd.Xor(Unsafe.Add(ref src, 21), de), 2);
+        Unsafe.Add(ref dst, 20) = AdvSimd.Xor(b0, AdvSimd.BitwiseClear(b2, b1));
+        Unsafe.Add(ref dst, 21) = AdvSimd.Xor(b1, AdvSimd.BitwiseClear(b3, b2));
+        Unsafe.Add(ref dst, 22) = AdvSimd.Xor(b2, AdvSimd.BitwiseClear(b4, b3));
+        Unsafe.Add(ref dst, 23) = AdvSimd.Xor(b3, AdvSimd.BitwiseClear(b0, b4));
+        Unsafe.Add(ref dst, 24) = AdvSimd.Xor(b4, AdvSimd.BitwiseClear(b1, b0));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<ulong> RotateLeft2(Vector128<ulong> value, int shift) =>
+        Vector128.ShiftLeft(value, shift) | Vector128.ShiftRightLogical(value, 64 - shift);
 #endif
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using HeroCrypt.Security;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
@@ -47,6 +48,8 @@ internal sealed class ChaCha20Core
         (byte)3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14);
 
     private static readonly Vector256<uint> CounterOffsets256 = Vector256.Create(0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u);
+
+    private static readonly Vector128<uint> CounterOffsets128 = Vector128.Create(0u, 1u, 2u, 3u);
 #endif
 
     /// <summary>Key size in bytes.</summary>
@@ -61,7 +64,7 @@ internal sealed class ChaCha20Core
     /// <summary>Checks if hardware acceleration is available.</summary>
     public bool IsHardwareAccelerated =>
 #if NET8_0_OR_GREATER
-        Avx2.IsSupported || Sse2.IsSupported;
+        Avx2.IsSupported || Sse2.IsSupported || AdvSimd.Arm64.IsSupported;
 #else
         false;
 #endif
@@ -209,6 +212,39 @@ internal sealed class ChaCha20Core
                     input[(7 * BLOCK_SIZE)..],
                     k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2,
                     counter: 8);
+            }
+
+            return;
+        }
+
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian && input.Length >= 3 * BLOCK_SIZE)
+        {
+            // Compute block 0 (Poly1305 key) + blocks 1..3 (192 B payload) in one 4-block NEON pass.
+            Compute4BlocksAdvSimd(
+                k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, counter: 0,
+                out var u0a, out var u1a, out var u2a, out var u3a,
+                out var u0b, out var u1b, out var u2b, out var u3b,
+                out var u0c, out var u1c, out var u2c, out var u3c,
+                out var u0d, out var u1d, out var u2d, out var u3d);
+
+            ref byte keyRef = ref MemoryMarshal.GetReference(polyKey32);
+            Unsafe.WriteUnaligned(ref keyRef, u0a);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref keyRef, 16), u0b);
+
+            ref byte inRef = ref MemoryMarshal.GetReference(input);
+            ref byte outRef = ref MemoryMarshal.GetReference(output);
+
+            XorStoreBlock(ref outRef, ref inRef, 0, u1a, u1b, u1c, u1d);
+            XorStoreBlock(ref outRef, ref inRef, 64, u2a, u2b, u2c, u2d);
+            XorStoreBlock(ref outRef, ref inRef, 128, u3a, u3b, u3c, u3d);
+
+            if (input.Length > 3 * BLOCK_SIZE)
+            {
+                TransformLoaded(
+                    output[(3 * BLOCK_SIZE)..],
+                    input[(3 * BLOCK_SIZE)..],
+                    k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2,
+                    counter: 4);
             }
 
             return;
@@ -377,6 +413,71 @@ internal sealed class ChaCha20Core
 
                 return;
             }
+
+            if (AdvSimd.Arm64.IsSupported)
+            {
+                while (remaining >= 4 * BLOCK_SIZE)
+                {
+                    Compute4BlocksAdvSimd(
+                        k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, counter,
+                        out var u0a, out var u1a, out var u2a, out var u3a,
+                        out var u0b, out var u1b, out var u2b, out var u3b,
+                        out var u0c, out var u1c, out var u2c, out var u3c,
+                        out var u0d, out var u1d, out var u2d, out var u3d);
+
+                    XorStoreBlock(ref outRef, ref inRef, offset, u0a, u0b, u0c, u0d);
+                    XorStoreBlock(ref outRef, ref inRef, offset + 64, u1a, u1b, u1c, u1d);
+                    XorStoreBlock(ref outRef, ref inRef, offset + 128, u2a, u2b, u2c, u2d);
+                    XorStoreBlock(ref outRef, ref inRef, offset + 192, u3a, u3b, u3c, u3d);
+
+                    offset += 4 * BLOCK_SIZE;
+                    remaining -= 4 * BLOCK_SIZE;
+                    counter += 4;
+                }
+
+                var init0 = Vector128.Create(Const0, Const1, Const2, Const3);
+                var init1 = Vector128.Create(k0, k1, k2, k3);
+                var init2 = Vector128.Create(k4, k5, k6, k7);
+
+                while (remaining >= BLOCK_SIZE)
+                {
+                    var init3 = Vector128.Create(counter, n0, n1, n2);
+                    ComputeBlockAdvSimd(init0, init1, init2, init3, out var r0, out var r1, out var r2, out var r3);
+                    XorStoreBlock(ref outRef, ref inRef, offset, r0, r1, r2, r3);
+
+                    offset += BLOCK_SIZE;
+                    remaining -= BLOCK_SIZE;
+                    if (remaining > 0)
+                    {
+                        counter++;
+                    }
+                }
+
+                if (remaining > 0)
+                {
+                    Span<byte> tail = stackalloc byte[BLOCK_SIZE];
+                    try
+                    {
+                        var init3 = Vector128.Create(counter, n0, n1, n2);
+                        ComputeBlockAdvSimd(init0, init1, init2, init3, out var r0, out var r1, out var r2, out var r3);
+                        ref byte tailRef = ref MemoryMarshal.GetReference(tail);
+                        Unsafe.WriteUnaligned(ref tailRef, r0);
+                        Unsafe.WriteUnaligned(ref Unsafe.Add(ref tailRef, 16), r1);
+                        Unsafe.WriteUnaligned(ref Unsafe.Add(ref tailRef, 32), r2);
+                        Unsafe.WriteUnaligned(ref Unsafe.Add(ref tailRef, 48), r3);
+                        for (int i = 0; i < remaining; i++)
+                        {
+                            output[offset + i] = (byte)(input[offset + i] ^ tail[i]);
+                        }
+                    }
+                    finally
+                    {
+                        SecureMemoryOperations.SecureClear(tail);
+                    }
+                }
+
+                return;
+            }
         }
 #endif
 
@@ -428,6 +529,21 @@ internal sealed class ChaCha20Core
             var init2 = Vector128.Create(k4, k5, k6, k7);
             var init3 = Vector128.Create(counter, n0, n1, n2);
             ComputeBlockSse2(init0, init1, init2, init3, out var r0, out var r1, out var r2, out var r3);
+            ref byte outRef = ref MemoryMarshal.GetReference(output);
+            Unsafe.WriteUnaligned(ref outRef, r0);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref outRef, 16), r1);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref outRef, 32), r2);
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref outRef, 48), r3);
+            return;
+        }
+
+        if (AdvSimd.Arm64.IsSupported && BitConverter.IsLittleEndian)
+        {
+            var init0 = Vector128.Create(c0, c1, c2, c3);
+            var init1 = Vector128.Create(k0, k1, k2, k3);
+            var init2 = Vector128.Create(k4, k5, k6, k7);
+            var init3 = Vector128.Create(counter, n0, n1, n2);
+            ComputeBlockAdvSimd(init0, init1, init2, init3, out var r0, out var r1, out var r2, out var r3);
             ref byte outRef = ref MemoryMarshal.GetReference(output);
             Unsafe.WriteUnaligned(ref outRef, r0);
             Unsafe.WriteUnaligned(ref Unsafe.Add(ref outRef, 16), r1);
@@ -594,6 +710,133 @@ internal sealed class ChaCha20Core
         r1 = Avx2.UnpackHigh(t0, t2).AsUInt32();
         r2 = Avx2.UnpackLow(t1, t3).AsUInt32();
         r3 = Avx2.UnpackHigh(t1, t3).AsUInt32();
+    }
+
+    internal static void ComputeBlockAdvSimd(
+        Vector128<uint> init0, Vector128<uint> init1, Vector128<uint> init2, Vector128<uint> init3,
+        out Vector128<uint> r0, out Vector128<uint> r1, out Vector128<uint> r2, out Vector128<uint> r3)
+    {
+        r0 = init0; r1 = init1; r2 = init2; r3 = init3;
+        var rot8 = Rot8Mask128;
+
+        for (int i = 0; i < 10; i++)
+        {
+            // Column round
+            r0 = AdvSimd.Add(r0, r1); r3 = AdvSimd.ReverseElement16(AdvSimd.Xor(r3, r0));
+            r2 = AdvSimd.Add(r2, r3); var t1 = AdvSimd.Xor(r1, r2); r1 = AdvSimd.Or(AdvSimd.ShiftLeftLogical(t1, 12), AdvSimd.ShiftRightLogical(t1, 20));
+            r0 = AdvSimd.Add(r0, r1); r3 = AdvSimd.Arm64.VectorTableLookup(AdvSimd.Xor(r3, r0).AsByte(), rot8).AsUInt32();
+            r2 = AdvSimd.Add(r2, r3); var t2 = AdvSimd.Xor(r1, r2); r1 = AdvSimd.Or(AdvSimd.ShiftLeftLogical(t2, 7), AdvSimd.ShiftRightLogical(t2, 25));
+
+            // Diagonalize rows
+            r1 = AdvSimd.ExtractVector128(r1, r1, 1);
+            r2 = AdvSimd.ExtractVector128(r2, r2, 2);
+            r3 = AdvSimd.ExtractVector128(r3, r3, 3);
+
+            // Diagonal round
+            r0 = AdvSimd.Add(r0, r1); r3 = AdvSimd.ReverseElement16(AdvSimd.Xor(r3, r0));
+            r2 = AdvSimd.Add(r2, r3); t1 = AdvSimd.Xor(r1, r2); r1 = AdvSimd.Or(AdvSimd.ShiftLeftLogical(t1, 12), AdvSimd.ShiftRightLogical(t1, 20));
+            r0 = AdvSimd.Add(r0, r1); r3 = AdvSimd.Arm64.VectorTableLookup(AdvSimd.Xor(r3, r0).AsByte(), rot8).AsUInt32();
+            r2 = AdvSimd.Add(r2, r3); t2 = AdvSimd.Xor(r1, r2); r1 = AdvSimd.Or(AdvSimd.ShiftLeftLogical(t2, 7), AdvSimd.ShiftRightLogical(t2, 25));
+
+            // Undo diagonalize rows
+            r1 = AdvSimd.ExtractVector128(r1, r1, 3);
+            r2 = AdvSimd.ExtractVector128(r2, r2, 2);
+            r3 = AdvSimd.ExtractVector128(r3, r3, 1);
+        }
+
+        r0 = AdvSimd.Add(r0, init0);
+        r1 = AdvSimd.Add(r1, init1);
+        r2 = AdvSimd.Add(r2, init2);
+        r3 = AdvSimd.Add(r3, init3);
+    }
+
+    internal static void Compute4BlocksAdvSimd(
+        uint k0, uint k1, uint k2, uint k3, uint k4, uint k5, uint k6, uint k7,
+        uint n0, uint n1, uint n2, uint counter,
+        out Vector128<uint> u0a, out Vector128<uint> u1a, out Vector128<uint> u2a, out Vector128<uint> u3a,
+        out Vector128<uint> u0b, out Vector128<uint> u1b, out Vector128<uint> u2b, out Vector128<uint> u3b,
+        out Vector128<uint> u0c, out Vector128<uint> u1c, out Vector128<uint> u2c, out Vector128<uint> u3c,
+        out Vector128<uint> u0d, out Vector128<uint> u1d, out Vector128<uint> u2d, out Vector128<uint> u3d)
+    {
+        var i0 = Vector128.Create(Const0);
+        var i1 = Vector128.Create(Const1);
+        var i2 = Vector128.Create(Const2);
+        var i3 = Vector128.Create(Const3);
+        var i4 = Vector128.Create(k0);
+        var i5 = Vector128.Create(k1);
+        var i6 = Vector128.Create(k2);
+        var i7 = Vector128.Create(k3);
+        var i8 = Vector128.Create(k4);
+        var i9 = Vector128.Create(k5);
+        var i10 = Vector128.Create(k6);
+        var i11 = Vector128.Create(k7);
+        var i12 = AdvSimd.Add(Vector128.Create(counter), CounterOffsets128);
+        var i13 = Vector128.Create(n0);
+        var i14 = Vector128.Create(n1);
+        var i15 = Vector128.Create(n2);
+
+        Vector128<uint> v0 = i0, v1 = i1, v2 = i2, v3 = i3;
+        Vector128<uint> v4 = i4, v5 = i5, v6 = i6, v7 = i7;
+        Vector128<uint> v8 = i8, v9 = i9, v10 = i10, v11 = i11;
+        Vector128<uint> v12 = i12, v13 = i13, v14 = i14, v15 = i15;
+
+        var rot8 = Rot8Mask128;
+
+        for (int r = 0; r < 10; r++)
+        {
+            QrAdvSimd(ref v0, ref v4, ref v8, ref v12, rot8);
+            QrAdvSimd(ref v1, ref v5, ref v9, ref v13, rot8);
+            QrAdvSimd(ref v2, ref v6, ref v10, ref v14, rot8);
+            QrAdvSimd(ref v3, ref v7, ref v11, ref v15, rot8);
+
+            QrAdvSimd(ref v0, ref v5, ref v10, ref v15, rot8);
+            QrAdvSimd(ref v1, ref v6, ref v11, ref v12, rot8);
+            QrAdvSimd(ref v2, ref v7, ref v8, ref v13, rot8);
+            QrAdvSimd(ref v3, ref v4, ref v9, ref v14, rot8);
+        }
+
+        v0 = AdvSimd.Add(v0, i0); v1 = AdvSimd.Add(v1, i1); v2 = AdvSimd.Add(v2, i2); v3 = AdvSimd.Add(v3, i3);
+        v4 = AdvSimd.Add(v4, i4); v5 = AdvSimd.Add(v5, i5); v6 = AdvSimd.Add(v6, i6); v7 = AdvSimd.Add(v7, i7);
+        v8 = AdvSimd.Add(v8, i8); v9 = AdvSimd.Add(v9, i9); v10 = AdvSimd.Add(v10, i10); v11 = AdvSimd.Add(v11, i11);
+        v12 = AdvSimd.Add(v12, i12); v13 = AdvSimd.Add(v13, i13); v14 = AdvSimd.Add(v14, i14); v15 = AdvSimd.Add(v15, i15);
+
+        Transpose4x4AdvSimd(v0, v1, v2, v3, out u0a, out u1a, out u2a, out u3a);
+        Transpose4x4AdvSimd(v4, v5, v6, v7, out u0b, out u1b, out u2b, out u3b);
+        Transpose4x4AdvSimd(v8, v9, v10, v11, out u0c, out u1c, out u2c, out u3c);
+        Transpose4x4AdvSimd(v12, v13, v14, v15, out u0d, out u1d, out u2d, out u3d);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void QrAdvSimd(
+        ref Vector128<uint> a, ref Vector128<uint> b, ref Vector128<uint> c, ref Vector128<uint> d,
+        Vector128<byte> rot8)
+    {
+        a = AdvSimd.Add(a, b);
+        d = AdvSimd.ReverseElement16(AdvSimd.Xor(d, a));
+        c = AdvSimd.Add(c, d);
+        var b1 = AdvSimd.Xor(b, c);
+        b = AdvSimd.Or(AdvSimd.ShiftLeftLogical(b1, 12), AdvSimd.ShiftRightLogical(b1, 20));
+        a = AdvSimd.Add(a, b);
+        d = AdvSimd.Arm64.VectorTableLookup(AdvSimd.Xor(d, a).AsByte(), rot8).AsUInt32();
+        c = AdvSimd.Add(c, d);
+        var b2 = AdvSimd.Xor(b, c);
+        b = AdvSimd.Or(AdvSimd.ShiftLeftLogical(b2, 7), AdvSimd.ShiftRightLogical(b2, 25));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Transpose4x4AdvSimd(
+        Vector128<uint> w0, Vector128<uint> w1, Vector128<uint> w2, Vector128<uint> w3,
+        out Vector128<uint> r0, out Vector128<uint> r1, out Vector128<uint> r2, out Vector128<uint> r3)
+    {
+        var t0 = AdvSimd.Arm64.ZipLow(w0, w1).AsUInt64();
+        var t1 = AdvSimd.Arm64.ZipHigh(w0, w1).AsUInt64();
+        var t2 = AdvSimd.Arm64.ZipLow(w2, w3).AsUInt64();
+        var t3 = AdvSimd.Arm64.ZipHigh(w2, w3).AsUInt64();
+
+        r0 = AdvSimd.Arm64.ZipLow(t0, t2).AsUInt32();
+        r1 = AdvSimd.Arm64.ZipHigh(t0, t2).AsUInt32();
+        r2 = AdvSimd.Arm64.ZipLow(t1, t3).AsUInt32();
+        r3 = AdvSimd.Arm64.ZipHigh(t1, t3).AsUInt32();
     }
 #endif
 

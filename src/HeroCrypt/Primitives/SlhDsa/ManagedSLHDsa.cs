@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #if NET8_0_OR_GREATER
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 using ArmSha256 = System.Runtime.Intrinsics.Arm.Sha256;
 #endif
@@ -715,6 +716,14 @@ internal static class ManagedSLHDsa
                     }
                 }
             }
+            else if (AdvSimd.Arm64.IsSupported && p.IsShake)
+            {
+                for (; i < len; i += 2)
+                {
+                    var count = Math.Min(2, len - i);
+                    WotsPkGenBatch2ShakeAdvSimd(ctx.PkSeed, skSeed, adrs, skAdrs, i, count, tmpSlice.Slice(i * n, count * n));
+                }
+            }
 #endif
             for (; i < len; i++)
             {
@@ -782,6 +791,14 @@ internal static class ManagedSLHDsa
                     }
                 }
             }
+            else if (AdvSimd.Arm64.IsSupported && p.IsShake)
+            {
+                for (; i < len; i += 2)
+                {
+                    var count = Math.Min(2, len - i);
+                    WotsSignBatch2ShakeAdvSimd(ctx.PkSeed, skSeed, adrs, skAdrs, lengths, i, count, signature.Slice(i * n, count * n));
+                }
+            }
 #endif
             for (; i < len; i++)
             {
@@ -836,6 +853,14 @@ internal static class ManagedSLHDsa
                         var count = Math.Min(4, len - i);
                         WotsPkFromSigBatch4ShakeAvx2(ctx.PkSeed, signature.Slice(i * n, count * n), adrs, lengths, i, count, tmpSlice.Slice(i * n, count * n));
                     }
+                }
+            }
+            else if (AdvSimd.Arm64.IsSupported && p.IsShake)
+            {
+                for (; i < len; i += 2)
+                {
+                    var count = Math.Min(2, len - i);
+                    WotsPkFromSigBatch2ShakeAdvSimd(ctx.PkSeed, signature.Slice(i * n, count * n), adrs, lengths, i, count, tmpSlice.Slice(i * n, count * n));
                 }
             }
 #endif
@@ -1136,6 +1161,11 @@ internal static class ManagedSLHDsa
                 ForsNodeHeight2ShakeAvx2(in ctx, skSeed, nodeIndex, adrs, output[..n]);
                 return;
             }
+        }
+        else if (AdvSimd.Arm64.IsSupported && ctx.Params.IsShake && height == 1)
+        {
+            ForsNodeHeight1ShakeAdvSimd(in ctx, skSeed, nodeIndex, adrs, output[..n]);
+            return;
         }
 #endif
         if (height == 0)
@@ -3480,6 +3510,373 @@ internal static class ManagedSLHDsa
 
     private static void ExtractBatch4ShakeOutput(
         Vector256<ulong> h0, Vector256<ulong> h1, Vector256<ulong> h2, Vector256<ulong> h3,
+        int nLanes, int n, int count, Span<byte> output)
+    {
+        for (var lane = 0; lane < count; lane++)
+        {
+            var dest = output.Slice(lane * n, n);
+            BinaryPrimitives.WriteUInt64LittleEndian(dest.Slice(0, 8), h0.GetElement(lane));
+            BinaryPrimitives.WriteUInt64LittleEndian(dest.Slice(8, 8), h1.GetElement(lane));
+            if (nLanes >= 3)
+            {
+                BinaryPrimitives.WriteUInt64LittleEndian(dest.Slice(16, 8), h2.GetElement(lane));
+                if (nLanes == 4)
+                {
+                    BinaryPrimitives.WriteUInt64LittleEndian(dest.Slice(24, 8), h3.GetElement(lane));
+                }
+            }
+        }
+    }
+
+    private static void WotsPkGenBatch2ShakeAdvSimd(
+        ReadOnlySpan<byte> pkSeed,
+        ReadOnlySpan<byte> skSeed,
+        ReadOnlySpan<byte> adrs,
+        ReadOnlySpan<byte> skAdrs,
+        int startChain,
+        int count,
+        Span<byte> output)
+    {
+        var n = pkSeed.Length;
+        var nLanes = n >> 3;
+        var adrsBase = nLanes;
+        var inputBase = nLanes + 4;
+        var padLane = inputBase + nLanes;
+
+        Span<Vector128<ulong>> state = stackalloc Vector128<ulong>[KeccakCore.StateLanes];
+        var adrs0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(0, 8)));
+        var adrs1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(8, 8)));
+        var adrs2Prf = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skAdrs.Slice(16, 8)));
+        var adrs2Hash = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(16, 8)));
+        ulong ch0 = BinaryPrimitives.ReverseEndianness((uint)startChain);
+        ulong ch1 = BinaryPrimitives.ReverseEndianness((uint)(startChain + 1));
+        var chainLow = Vector128.Create(ch0, ch1);
+
+        var p0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(0, 8)));
+        var p1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(8, 8)));
+        var p2 = nLanes >= 3 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(16, 8))) : Vector128<ulong>.Zero;
+        var p3 = nLanes == 4 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(24, 8))) : Vector128<ulong>.Zero;
+
+        var h0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(0, 8)));
+        var h1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(8, 8)));
+        var h2 = nLanes >= 3 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(16, 8))) : Vector128<ulong>.Zero;
+        var h3 = nLanes == 4 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(24, 8))) : Vector128<ulong>.Zero;
+
+        var suffix = Vector128.Create((ulong)KeccakCore.ShakeDomainSuffix);
+        var endBit = Vector128.Create(0x8000_0000_0000_0000UL);
+
+        try
+        {
+            PackAndPermute2Shake(state, nLanes, adrsBase, inputBase, padLane,
+                p0, p1, p2, p3, adrs0, adrs1, adrs2Prf, chainLow,
+                h0, h1, h2, h3, suffix, endBit);
+            h0 = state[0];
+            h1 = state[1];
+            h2 = nLanes >= 3 ? state[2] : Vector128<ulong>.Zero;
+            h3 = nLanes == 4 ? state[3] : Vector128<ulong>.Zero;
+
+            for (uint j = 0; j < W - 1; j++)
+            {
+                var adrs3 = chainLow | Vector128.Create((ulong)BinaryPrimitives.ReverseEndianness(j) << 32);
+                PackAndPermute2Shake(state, nLanes, adrsBase, inputBase, padLane,
+                    p0, p1, p2, p3, adrs0, adrs1, adrs2Hash, adrs3,
+                    h0, h1, h2, h3, suffix, endBit);
+                h0 = state[0];
+                h1 = state[1];
+                h2 = nLanes >= 3 ? state[2] : Vector128<ulong>.Zero;
+                h3 = nLanes == 4 ? state[3] : Vector128<ulong>.Zero;
+            }
+
+            ExtractBatch2ShakeOutput(h0, h1, h2, h3, nLanes, n, count, output);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(state));
+        }
+    }
+
+    private static void WotsSignBatch2ShakeAdvSimd(
+        ReadOnlySpan<byte> pkSeed,
+        ReadOnlySpan<byte> skSeed,
+        ReadOnlySpan<byte> adrs,
+        ReadOnlySpan<byte> skAdrs,
+        ReadOnlySpan<int> lengths,
+        int startChain,
+        int count,
+        Span<byte> output)
+    {
+        var n = pkSeed.Length;
+        var nLanes = n >> 3;
+        var adrsBase = nLanes;
+        var inputBase = nLanes + 4;
+        var padLane = inputBase + nLanes;
+
+        var l0 = count > 0 ? (ulong)lengths[startChain] : 0UL;
+        var l1 = count > 1 ? (ulong)lengths[startChain + 1] : 0UL;
+        var lenVec = Vector128.Create((long)l0, (long)l1);
+        var maxSteps = Math.Max(l0, l1);
+
+        Span<Vector128<ulong>> state = stackalloc Vector128<ulong>[KeccakCore.StateLanes];
+        var adrs0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(0, 8)));
+        var adrs1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(8, 8)));
+        var adrs2Prf = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skAdrs.Slice(16, 8)));
+        var adrs2Hash = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(16, 8)));
+        ulong ch0 = BinaryPrimitives.ReverseEndianness((uint)startChain);
+        ulong ch1 = BinaryPrimitives.ReverseEndianness((uint)(startChain + 1));
+        var chainLow = Vector128.Create(ch0, ch1);
+
+        var p0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(0, 8)));
+        var p1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(8, 8)));
+        var p2 = nLanes >= 3 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(16, 8))) : Vector128<ulong>.Zero;
+        var p3 = nLanes == 4 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(24, 8))) : Vector128<ulong>.Zero;
+
+        var h0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(0, 8)));
+        var h1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(8, 8)));
+        var h2 = nLanes >= 3 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(16, 8))) : Vector128<ulong>.Zero;
+        var h3 = nLanes == 4 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(24, 8))) : Vector128<ulong>.Zero;
+
+        var suffix = Vector128.Create((ulong)KeccakCore.ShakeDomainSuffix);
+        var endBit = Vector128.Create(0x8000_0000_0000_0000UL);
+
+        try
+        {
+            PackAndPermute2Shake(state, nLanes, adrsBase, inputBase, padLane,
+                p0, p1, p2, p3, adrs0, adrs1, adrs2Prf, chainLow,
+                h0, h1, h2, h3, suffix, endBit);
+            h0 = state[0];
+            h1 = state[1];
+            h2 = nLanes >= 3 ? state[2] : Vector128<ulong>.Zero;
+            h3 = nLanes == 4 ? state[3] : Vector128<ulong>.Zero;
+
+            for (uint j = 0; j < maxSteps; j++)
+            {
+                var adrs3 = chainLow | Vector128.Create((ulong)BinaryPrimitives.ReverseEndianness(j) << 32);
+                PackAndPermute2Shake(state, nLanes, adrsBase, inputBase, padLane,
+                    p0, p1, p2, p3, adrs0, adrs1, adrs2Hash, adrs3,
+                    h0, h1, h2, h3, suffix, endBit);
+
+                var active = Vector128.LessThan(Vector128.Create((long)j), lenVec).AsUInt64();
+                h0 = Vector128.ConditionalSelect(active, state[0], h0);
+                h1 = Vector128.ConditionalSelect(active, state[1], h1);
+                if (nLanes >= 3)
+                {
+                    h2 = Vector128.ConditionalSelect(active, state[2], h2);
+                    if (nLanes == 4)
+                    {
+                        h3 = Vector128.ConditionalSelect(active, state[3], h3);
+                    }
+                }
+            }
+
+            ExtractBatch2ShakeOutput(h0, h1, h2, h3, nLanes, n, count, output);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(state));
+        }
+    }
+
+    private static void WotsPkFromSigBatch2ShakeAdvSimd(
+        ReadOnlySpan<byte> pkSeed,
+        ReadOnlySpan<byte> sigSlice,
+        ReadOnlySpan<byte> adrs,
+        ReadOnlySpan<int> lengths,
+        int startChain,
+        int count,
+        Span<byte> output)
+    {
+        var n = pkSeed.Length;
+        var nLanes = n >> 3;
+        var adrsBase = nLanes;
+        var inputBase = nLanes + 4;
+        var padLane = inputBase + nLanes;
+
+        var st0 = count > 0 ? (uint)lengths[startChain] : W - 1;
+        var st1 = count > 1 ? (uint)lengths[startChain + 1] : W - 1;
+        var stepsVec = Vector128.Create(W - 1L - st0, W - 1L - st1);
+        var maxSteps = (W - 1) - Math.Min(st0, st1);
+
+        Span<Vector128<ulong>> state = stackalloc Vector128<ulong>[KeccakCore.StateLanes];
+        var adrs0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(0, 8)));
+        var adrs1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(8, 8)));
+        var adrs2Hash = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(16, 8)));
+        var c0 = (ulong)BinaryPrimitives.ReverseEndianness((uint)startChain);
+        var c1 = (ulong)BinaryPrimitives.ReverseEndianness((uint)(startChain + 1));
+
+        var p0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(0, 8)));
+        var p1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(8, 8)));
+        var p2 = nLanes >= 3 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(16, 8))) : Vector128<ulong>.Zero;
+        var p3 = nLanes == 4 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(24, 8))) : Vector128<ulong>.Zero;
+
+        var h0 = LoadBatch2ShakeLane(sigSlice, n, count, 0);
+        var h1 = LoadBatch2ShakeLane(sigSlice, n, count, 8);
+        var h2 = nLanes >= 3 ? LoadBatch2ShakeLane(sigSlice, n, count, 16) : Vector128<ulong>.Zero;
+        var h3 = nLanes == 4 ? LoadBatch2ShakeLane(sigSlice, n, count, 24) : Vector128<ulong>.Zero;
+
+        var suffix = Vector128.Create((ulong)KeccakCore.ShakeDomainSuffix);
+        var endBit = Vector128.Create(0x8000_0000_0000_0000UL);
+
+        try
+        {
+            for (uint step = 0; step < maxSteps; step++)
+            {
+                var adrs3 = Vector128.Create(
+                    c0 | ((ulong)BinaryPrimitives.ReverseEndianness(st0 + step) << 32),
+                    c1 | ((ulong)BinaryPrimitives.ReverseEndianness(st1 + step) << 32));
+                PackAndPermute2Shake(state, nLanes, adrsBase, inputBase, padLane,
+                    p0, p1, p2, p3, adrs0, adrs1, adrs2Hash, adrs3,
+                    h0, h1, h2, h3, suffix, endBit);
+
+                var active = Vector128.LessThan(Vector128.Create((long)step), stepsVec).AsUInt64();
+                h0 = Vector128.ConditionalSelect(active, state[0], h0);
+                h1 = Vector128.ConditionalSelect(active, state[1], h1);
+                if (nLanes >= 3)
+                {
+                    h2 = Vector128.ConditionalSelect(active, state[2], h2);
+                    if (nLanes == 4)
+                    {
+                        h3 = Vector128.ConditionalSelect(active, state[3], h3);
+                    }
+                }
+            }
+
+            ExtractBatch2ShakeOutput(h0, h1, h2, h3, nLanes, n, count, output);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(state));
+        }
+    }
+
+    private static void ForsNodeHeight1ShakeAdvSimd(
+        in HashContext ctx,
+        ReadOnlySpan<byte> skSeed,
+        uint nodeIndex,
+        Span<byte> adrs,
+        Span<byte> output)
+    {
+        var pkSeed = ctx.PkSeed;
+        var n = pkSeed.Length;
+        var nLanes = n >> 3;
+        var adrsBase = nLanes;
+        var inputBase = nLanes + 4;
+        var padLane = inputBase + nLanes;
+        var baseLeaf = nodeIndex << 1;
+
+        Span<byte> skAdrs = stackalloc byte[AdrsSize];
+        adrs.CopyTo(skAdrs);
+        SetTypeAndClear(skAdrs, AdrsTypeForsPrf);
+        SetKeyPairAddress(skAdrs, GetKeyPairAddress(adrs));
+        SetTreeHeight(adrs, 0);
+
+        Span<Vector128<ulong>> state = stackalloc Vector128<ulong>[KeccakCore.StateLanes];
+        var adrs0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(0, 8)));
+        var adrs1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(8, 8)));
+        var adrs2Prf = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skAdrs.Slice(16, 8)));
+        var adrs2Tree = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(adrs.Slice(16, 8)));
+        var adrs3 = Vector128.Create(
+            (ulong)BinaryPrimitives.ReverseEndianness(baseLeaf + 0U) << 32,
+            (ulong)BinaryPrimitives.ReverseEndianness(baseLeaf + 1U) << 32);
+
+        var p0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(0, 8)));
+        var p1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(8, 8)));
+        var p2 = nLanes >= 3 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(16, 8))) : Vector128<ulong>.Zero;
+        var p3 = nLanes == 4 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(pkSeed.Slice(24, 8))) : Vector128<ulong>.Zero;
+
+        var s0 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(0, 8)));
+        var s1 = Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(8, 8)));
+        var s2 = nLanes >= 3 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(16, 8))) : Vector128<ulong>.Zero;
+        var s3 = nLanes == 4 ? Vector128.Create(BinaryPrimitives.ReadUInt64LittleEndian(skSeed.Slice(24, 8))) : Vector128<ulong>.Zero;
+
+        var suffix = Vector128.Create((ulong)KeccakCore.ShakeDomainSuffix);
+        var endBit = Vector128.Create(0x8000_0000_0000_0000UL);
+
+        Span<byte> leaves = stackalloc byte[2 * MaxN];
+        var leavesSlice = leaves[..(2 * n)];
+
+        try
+        {
+            PackAndPermute2Shake(state, nLanes, adrsBase, inputBase, padLane,
+                p0, p1, p2, p3, adrs0, adrs1, adrs2Prf, adrs3,
+                s0, s1, s2, s3, suffix, endBit);
+            var h0 = state[0];
+            var h1 = state[1];
+            var h2 = nLanes >= 3 ? state[2] : Vector128<ulong>.Zero;
+            var h3 = nLanes == 4 ? state[3] : Vector128<ulong>.Zero;
+
+            PackAndPermute2Shake(state, nLanes, adrsBase, inputBase, padLane,
+                p0, p1, p2, p3, adrs0, adrs1, adrs2Tree, adrs3,
+                h0, h1, h2, h3, suffix, endBit);
+            ExtractBatch2ShakeOutput(
+                state[0],
+                state[1],
+                nLanes >= 3 ? state[2] : Vector128<ulong>.Zero,
+                nLanes == 4 ? state[3] : Vector128<ulong>.Zero,
+                nLanes, n, 2, leavesSlice);
+
+            SetTreeHeight(adrs, 1);
+            SetTreeIndex(adrs, nodeIndex);
+            ComputeH(in ctx, adrs, leavesSlice, output[..n]);
+        }
+        finally
+        {
+            SecureMemoryOperations.SecureClear(MemoryMarshal.AsBytes(state));
+            SecureMemoryOperations.SecureClear(leavesSlice);
+            SecureMemoryOperations.SecureClear(skAdrs);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void PackAndPermute2Shake(
+        Span<Vector128<ulong>> state,
+        int nLanes, int adrsBase, int inputBase, int padLane,
+        Vector128<ulong> p0, Vector128<ulong> p1, Vector128<ulong> p2, Vector128<ulong> p3,
+        Vector128<ulong> adrs0, Vector128<ulong> adrs1, Vector128<ulong> adrs2, Vector128<ulong> adrs3,
+        Vector128<ulong> h0, Vector128<ulong> h1, Vector128<ulong> h2, Vector128<ulong> h3,
+        Vector128<ulong> suffix, Vector128<ulong> endBit)
+    {
+        state.Clear();
+        state[0] = p0;
+        state[1] = p1;
+        if (nLanes >= 3)
+        {
+            state[2] = p2;
+            if (nLanes == 4)
+            {
+                state[3] = p3;
+            }
+        }
+
+        state[adrsBase] = adrs0;
+        state[adrsBase + 1] = adrs1;
+        state[adrsBase + 2] = adrs2;
+        state[adrsBase + 3] = adrs3;
+
+        state[inputBase] = h0;
+        state[inputBase + 1] = h1;
+        if (nLanes >= 3)
+        {
+            state[inputBase + 2] = h2;
+            if (nLanes == 4)
+            {
+                state[inputBase + 3] = h3;
+            }
+        }
+
+        state[padLane] = suffix;
+        state[16] = endBit;
+
+        KeccakCore.Permute2AdvSimd(state);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<ulong> LoadBatch2ShakeLane(ReadOnlySpan<byte> input, int n, int count, int laneByteOffset) =>
+        Vector128.Create(
+            count > 0 ? BinaryPrimitives.ReadUInt64LittleEndian(input.Slice(laneByteOffset, 8)) : 0UL,
+            count > 1 ? BinaryPrimitives.ReadUInt64LittleEndian(input.Slice(n + laneByteOffset, 8)) : 0UL);
+
+    private static void ExtractBatch2ShakeOutput(
+        Vector128<ulong> h0, Vector128<ulong> h1, Vector128<ulong> h2, Vector128<ulong> h3,
         int nLanes, int n, int count, Span<byte> output)
     {
         for (var lane = 0; lane < count; lane++)

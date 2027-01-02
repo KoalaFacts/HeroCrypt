@@ -5,8 +5,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <PackageId>HeroCrypt</PackageId>
-    <Description>A cryptographic library for .NET featuring Argon2 (RFC 9106), Blake2b (RFC 7693), ChaCha20-Poly1305 (RFC 8439), Curve25519 (RFC 7748), BIP32/BIP39 HD wallets, post-quantum cryptography (ML-KEM, ML-DSA, SLH-DSA), and modern AEAD ciphers. Multi-framework support: .NET Standard 2.0/2.1, .NET 8.0/9.0/10.0/11.0.</Description>
-    <PackageTags>cryptography;encryption;decryption;argon2;blake2b;chacha20;poly1305;curve25519;bip32;bip39;ml-kem;ml-dsa;post-quantum;pqc;rabbit;aead;rsa;pgp;hash;security;rfc9106;rfc7693;rfc8439;rfc7748;fips203;fips204</PackageTags>
+    <Description>Fast, zero-allocation (0 B/op), Native AOT-ready cryptography for .NET with zero runtime dependencies on .NET 8-11. Includes SIMD-accelerated AES-GCM, ChaCha20-Poly1305, AES-OCB/GCM-SIV/EAX/CCM/SIV, Ascon, BLAKE3, BLAKE2b/s, SHA-3/SHAKE, Ed25519, Ed448, X25519, X448, ECDSA, RSA, JWK, Argon2id (AVX2), scrypt (SSE2), StreamingAead, HPKE, OpenPGP (RFC 9580), FROST (RFC 9591), BIP32/BIP39, and portable post-quantum cryptography (ML-KEM/FIPS 203, ML-DSA/FIPS 204, SLH-DSA/FIPS 205, X-Wing) across .NET Standard 2.0/2.1 and .NET 8.0/9.0/10.0/11.0.</Description>
+    <PackageTags>cryptography;zero-allocation;native-aot;pqc;post-quantum;ml-kem;ml-dsa;slh-dsa;x-wing;fips203;fips204;fips205;aead;aes-gcm;chacha20;poly1305;ascon;blake3;blake2b;sha3;ed25519;ed448;x25519;x448;argon2;scrypt;jwk;hpke;openpgp;frost;bip32;bip39;security</PackageTags>
     <PackageProjectUrl>https://github.com/KoalaFacts/HeroCrypt</PackageProjectUrl>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>

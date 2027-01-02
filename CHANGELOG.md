@@ -2,6 +2,39 @@
 
 ## [Unreleased]
 
+## [1.7.0] - 2027-01-03
+
+### Added
+
+- **Zero-Allocation Reusable Key Handles (`0 B/op`):** Add thread-safe, lock-free `HandleRefCount`-protected reusable handles for repeated hot-path operations: `AesGcmKeyHandle` (`Crypto.ImportAesGcmKeyHandle`, [#300](https://github.com/KoalaFacts/HeroCrypt/pull/300)), `Ed25519KeyHandle` (`Crypto.ImportEd25519PrivateKeyHandle` / `ImportEd25519PublicKeyHandle`, [#302](https://github.com/KoalaFacts/HeroCrypt/pull/302)), and `Ed448KeyHandle` (`Crypto.ImportEd448PrivateKeyHandle` / `ImportEd448PublicKeyHandle`, [#302](https://github.com/KoalaFacts/HeroCrypt/pull/302)).
+- **Comparison & KDF Benchmarks ([#297](https://github.com/KoalaFacts/HeroCrypt/pull/297), [#305](https://github.com/KoalaFacts/HeroCrypt/pull/305)):** Add `ComparisonBenchmarks` (head-to-head HeroCrypt vs `.NET BCL` vs `BouncyCastle.Cryptography 2.7.0` with parity assertions), `PasswordKdfBenchmarks` (`Argon2id_1MB`, `Scrypt_N1024_R8_P1`), and `SlhDsaShake_128fSign` / `Verify` in `PqcBenchmarks`.
+
+### Performance
+
+Eight optimization waves (`net11.0`, Release, X64 RyuJIT `x86-64-v4`, `--job short`, zero trim/AOT warnings, all intrinsics guarded with portable scalar fallbacks on `netstandard2.0/2.1`):
+
+- **AEAD (`0 B/op` across all 36/36 `AeadBenchmarks` rows — [#298](https://github.com/KoalaFacts/HeroCrypt/pull/298), [#300](https://github.com/KoalaFacts/HeroCrypt/pull/300), [#301](https://github.com/KoalaFacts/HeroCrypt/pull/301), [#302](https://github.com/KoalaFacts/HeroCrypt/pull/302), [#303](https://github.com/KoalaFacts/HeroCrypt/pull/303)):**
+  - Stack-only `HardwareAes` (AES-NI / ARMv8 Crypto, 4-way pipelined, zero S-box tables) wired into `AES-GCM` (`ManagedAesGcm`), `AES-GCM-SIV` (with PCLMULQDQ/PMULL Karatsuba POLYVAL, **18.6×**), `AES-OCB` (**25.9× / 34.5×**), `AES-EAX` (**11.0×**), `AES-CCM` (**11.7×**), `AES-SIV` (**13.7×**), and `AES-CMAC`.
+  - 4-block aggregated Karatsuba CLMUL/PMULL GHASH and `.NET 8+` one-shot hardware `AES-GCM` fast path (`<= 16 KB`: `64 B` **`0.39 / 0.49 μs`**, `1024 B` **`0.88 / 1.19 μs`**, **`0 B`**); `AesGcmKeyHandle` reaches **`.NET BCL` parity (`0.45 / 0.50 μs`, `0 B`, 17.2–21.2× faster than BouncyCastle)**.
+  - AVX2 8-block `ChaCha20-Poly1305` / `XChaCha20-Poly1305` with fused block-0 Poly1305 keygen and 64-bit radix-2^44 `Poly1305Accumulator` (`1024 B`: **`2.10 / 2.35 μs`, `0 B`, 1.48–1.60× faster than `.NET BCL`, 1.97–2.44× faster than BouncyCastle**).
+  - Register-local `AsconCore` with unaligned big-endian loads (`Ascon-128a` `64 B` **`0.33 / 0.47 μs`**, `1024 B` **`2.14 / 2.54 μs`**, **`0 B`**, **2.3–2.6×**).
+- **Hashing & KDFs ([#298](https://github.com/KoalaFacts/HeroCrypt/pull/298), [#299](https://github.com/KoalaFacts/HeroCrypt/pull/299), [#300](https://github.com/KoalaFacts/HeroCrypt/pull/300), [#301](https://github.com/KoalaFacts/HeroCrypt/pull/301), [#304](https://github.com/KoalaFacts/HeroCrypt/pull/304), [#305](https://github.com/KoalaFacts/HeroCrypt/pull/305)):**
+  - Unrolled register-local `BLAKE2b` (`1024 B`: **`1.97 μs`, `0 B`, 12.3×**, faster than BC), `BLAKE2s`, `BLAKE3` (`1024 B`: **`2.46 μs`, `0 B`, 6.7× faster than BC, 17.5× vs `1.6.0`**), 25-register unrolled `KeccakCore.Permute` (`SHA3-256` `1024 B`: **`3.73 μs`, `0 B`, 1.25× faster than BC**), and `0 B/op` `HKDF-SHA256` (**2.0–2.3×**).
+  - `Argon2Core`: flat `ArrayPool<ulong>` memory, `stackalloc` scratch, `FillBlockZeroFirst`, fused `FillBlock`, and AVX2 `VPMULUDQ` permutation (`Argon2id_1MB`: `5.49 ms / 1.09 MB` → **`662.8 μs / 3.59 KB`**, **8.28× faster, 311× less alloc**).
+  - `ScryptCore`: word-native `ArrayPool<uint>` `ROMix` with pointer swaps, SSE2 diagonalized `Salsa20/8`, and vectorized `XorWords` (`Scrypt_N1024_R8_P1`: `15.52 ms / 1.35 MB` → **`1.78 ms / 1.20 KB`**, **8.73× faster, 1,152× less alloc**).
+- **EdDSA & Elliptic Curves (`0 B/op` — [#298](https://github.com/KoalaFacts/HeroCrypt/pull/298), [#299](https://github.com/KoalaFacts/HeroCrypt/pull/299), [#300](https://github.com/KoalaFacts/HeroCrypt/pull/300), [#301](https://github.com/KoalaFacts/HeroCrypt/pull/301), [#302](https://github.com/KoalaFacts/HeroCrypt/pull/302), [#304](https://github.com/KoalaFacts/HeroCrypt/pull/304), [#305](https://github.com/KoalaFacts/HeroCrypt/pull/305)):**
+  - `Ed25519` & `X25519` (`Curve25519Core`): radix-2^51 `Fe51` sequential single-accumulator arithmetic (`Math.BigMul`), Montgomery batch-inverted affine wNAF (width-8 base / width-7 `-A`), and `P2` final adds (`Ed25519KeyHandle`: **`39.5 μs`** Sign / **`85.3 μs`** Verify; `SignatureBenchmarks`: **`37.3 / 77.2 μs`**, **142.8× / 65.5× vs `1.6.0`**, Sign **1.15× faster than BC**).
+  - `Ed448` & `X448` (`Curve448Core`): radix-2^56 `Fe56` Goldilocks Karatsuba with reduced-GPR accumulators, Montgomery batch-inverted affine wNAF (width-8 base / width-7 `-A`), and `P2` final adds (`Ed448KeyHandle`: **`96.2 μs`** Sign / **`236.8 μs`** Verify; `SignatureBenchmarks`: **`85.3 / 237.5 μs`**, **129.9× / 56.4× vs `1.6.0`**, **1.89× / 1.66× faster than BC**).
+- **Post-Quantum Cryptography (`0 B/op` — [#300](https://github.com/KoalaFacts/HeroCrypt/pull/300), [#303](https://github.com/KoalaFacts/HeroCrypt/pull/303), [#304](https://github.com/KoalaFacts/HeroCrypt/pull/304), [#305](https://github.com/KoalaFacts/HeroCrypt/pull/305)):**
+  - `ManagedSLHDsa`: zero-spill 8-way AVX2 SHA-256 (`WotsPkGen` / `WotsSign` / `WotsPkFromSig` / `ForsNodeHeight3Avx2`), ARM64 hardware `ArmSha256`, 4-way AVX2 `KeccakCore.Permute4Avx2` SHAKE batching, unrolled register-local `Sha512CompressBlock`, and stateless `VerifyRaw` (`SLH-DSA-SHA2-128f`: **`14.27 ms`** Sign / **`1.68–2.05 ms`** Verify, **4.88×** vs `1.6.0`; `SLH-DSA-SHAKE-128f`: **`19.83 / 1.69 ms`**, **1.84× / 1.17×**).
+  - `ManagedMLDsa` NTT key caching (`ML-DSA-65` Verify: **`168.9 μs`, `0 B`, 1.9× faster than BC**), `ML-KEM-768` (**`28.9 / 35.6 μs`, `0 B`, 2.28–2.86× faster than BC**), and cached `MLKemCore` in `XWingCore` (**`223.2 / 119.8 μs`**).
+- **Memory Clearing ([#298](https://github.com/KoalaFacts/HeroCrypt/pull/298)):** Use `CryptographicOperations.ZeroMemory(MemoryMarshal.AsBytes(...))` in `SecureMemoryOperations.SecureClear` on `.NET 5+` / `.NET Standard 2.1+`.
+
+### Changed
+
+- **Documentation ([#306](https://github.com/KoalaFacts/HeroCrypt/pull/306)):** Refresh `README.md` with Waves 1–8 strengths, HeroCrypt vs `.NET BCL` vs `BouncyCastle 2.7` comparison matrix, updated `0 B/op` coverage, and verified quick-start snippets; update `docs/benchmarks.md` with full Waves 1–8 results.
+- **NuGet Package Metadata:** Update `<Description>` and `<PackageTags>` in `src/HeroCrypt/HeroCrypt.csproj` for discoverability across modern AEAD, hashing, EdDSA, KDF, protocol, and PQC keywords.
+
 ## [1.6.0] - 2027-01-01
 
 ### Added

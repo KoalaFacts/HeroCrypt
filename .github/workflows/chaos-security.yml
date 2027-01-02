@@ -120,7 +120,10 @@ jobs:
             --filter-class "HeroCrypt.Tests.Security.ChaosFormatParsersTests" \
             --filter-class "HeroCrypt.Tests.Security.ChaosCompressionAndStreamTests" \
             --filter-class "HeroCrypt.Tests.Security.ChaosAeadAndSignaturesTests*" \
-            --filter-class "HeroCrypt.Tests.Security.ChaosKemAndProtocolsTests*"
+            --filter-class "HeroCrypt.Tests.Security.ChaosKemAndProtocolsTests*" \
+            --filter-class "HeroCrypt.Tests.Security.ChaosExtendedStateMachineTests" \
+            --filter-class "HeroCrypt.Tests.Security.ChaosDifferentialTests" \
+            --filter-class "HeroCrypt.Tests.Security.DudectTimingTests"
 
       - name: Write chaos summary and repro command
         if: always()
@@ -141,7 +144,7 @@ jobs:
               echo "### Local Reproduction"
               echo ""
               echo '```bash'
-              echo "HEROCRYPT_CHAOS_SEED=${CHAOS_SEED} HEROCRYPT_CHAOS_SCALE=${CHAOS_SCALE} dotnet test --project tests/HeroCrypt.Tests/HeroCrypt.Tests.csproj --configuration Release --framework net11.0 -- --filter-class \"HeroCrypt.Tests.Security.ChaosFormatParsersTests\" --filter-class \"HeroCrypt.Tests.Security.ChaosCompressionAndStreamTests\" --filter-class \"HeroCrypt.Tests.Security.ChaosAeadAndSignaturesTests*\" --filter-class \"HeroCrypt.Tests.Security.ChaosKemAndProtocolsTests*\""
+              echo "HEROCRYPT_CHAOS_SEED=${CHAOS_SEED} HEROCRYPT_CHAOS_SCALE=${CHAOS_SCALE} dotnet test --project tests/HeroCrypt.Tests/HeroCrypt.Tests.csproj --configuration Release --framework net11.0 -- --filter-class \"HeroCrypt.Tests.Security.ChaosFormatParsersTests\" --filter-class \"HeroCrypt.Tests.Security.ChaosCompressionAndStreamTests\" --filter-class \"HeroCrypt.Tests.Security.ChaosAeadAndSignaturesTests*\" --filter-class \"HeroCrypt.Tests.Security.ChaosKemAndProtocolsTests*\" --filter-class \"HeroCrypt.Tests.Security.ChaosExtendedStateMachineTests\" --filter-class \"HeroCrypt.Tests.Security.ChaosDifferentialTests\" --filter-class \"HeroCrypt.Tests.Security.DudectTimingTests\""
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"

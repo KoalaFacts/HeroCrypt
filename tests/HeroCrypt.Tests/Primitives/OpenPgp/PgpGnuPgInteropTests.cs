@@ -953,12 +953,40 @@ public sealed class PgpGnuPgInteropTests : IClassFixture<PgpGnuPgInteropTests.Gn
             }
 
             // Ensure async stream readers flush remaining buffered data after exit.
+            // If a background daemon (for example gpg-agent/scdaemon) inherited the redirected pipe handles,
+            // closing our reader side unblocks the stream tasks cleanly without failing a completed gpg command.
             if (!Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(5)))
             {
-                throw new TimeoutException($"Timed out draining output streams from '{psi.FileName}'.");
+                try
+                {
+                    process.StandardOutput.Close();
+                }
+                catch
+                {
+                    // Best-effort pipe release.
+                }
+
+                try
+                {
+                    process.StandardError.Close();
+                }
+                catch
+                {
+                    // Best-effort pipe release.
+                }
+
+                try
+                {
+                    Task.WaitAll([stdoutTask, stderrTask], TimeSpan.FromSeconds(2));
+                }
+                catch
+                {
+                    // Stream read was canceled by closing the pipe.
+                }
             }
 
-            return new GpgRunResult(process.ExitCode, stdoutBuffer.ToArray(), stderrTask.Result);
+            var stderr = stderrTask.Status == TaskStatus.RanToCompletion ? stderrTask.Result : string.Empty;
+            return new GpgRunResult(process.ExitCode, stdoutBuffer.ToArray(), stderr);
         }
 
         private static void DeleteDirectoryBestEffort(string path)

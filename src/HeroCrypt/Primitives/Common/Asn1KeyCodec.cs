@@ -180,7 +180,16 @@ internal static class Asn1KeyCodec
     /// </summary>
     public static int ValidateRsaSubjectPublicKeyInfo(ReadOnlySpan<byte> spki)
     {
-        _ = ParseRsaSubjectPublicKeyInfoCore(spki, extractParameters: false, out var modulusBitLength);
+        return ValidateRsaSubjectPublicKeyInfo(spki, out _);
+    }
+
+    /// <summary>
+    /// Validates an RSA RFC 5280 SubjectPublicKeyInfo DER buffer without allocating heap objects or key parameter arrays,
+    /// returning the validated RSA modulus size in bits and slicing the canonical big-endian unsigned modulus bytes.
+    /// </summary>
+    public static int ValidateRsaSubjectPublicKeyInfo(ReadOnlySpan<byte> spki, out ReadOnlySpan<byte> modulus)
+    {
+        _ = ParseRsaSubjectPublicKeyInfoCore(spki, extractParameters: false, out var modulusBitLength, out modulus);
         return modulusBitLength;
     }
 
@@ -189,7 +198,7 @@ internal static class Asn1KeyCodec
     /// </summary>
     public static RSAParameters DecodeRsaSubjectPublicKeyInfo(ReadOnlySpan<byte> spki)
     {
-        return ParseRsaSubjectPublicKeyInfoCore(spki, extractParameters: true, out _);
+        return ParseRsaSubjectPublicKeyInfoCore(spki, extractParameters: true, out _, out _);
     }
 
     /// <summary>
@@ -198,7 +207,16 @@ internal static class Asn1KeyCodec
     /// </summary>
     public static int ValidateRsaPkcs8PrivateKey(ReadOnlySpan<byte> pkcs8)
     {
-        _ = ParseRsaPkcs8PrivateKeyCore(pkcs8, extractParameters: false, out var modulusBitLength);
+        return ValidateRsaPkcs8PrivateKey(pkcs8, out _);
+    }
+
+    /// <summary>
+    /// Validates an RSA RFC 5208 PKCS#8 PrivateKeyInfo DER buffer without allocating heap objects or key parameter arrays,
+    /// returning the validated RSA modulus size in bits and slicing the canonical big-endian unsigned modulus bytes.
+    /// </summary>
+    public static int ValidateRsaPkcs8PrivateKey(ReadOnlySpan<byte> pkcs8, out ReadOnlySpan<byte> modulus)
+    {
+        _ = ParseRsaPkcs8PrivateKeyCore(pkcs8, extractParameters: false, out var modulusBitLength, out modulus);
         return modulusBitLength;
     }
 
@@ -207,7 +225,7 @@ internal static class Asn1KeyCodec
     /// </summary>
     public static RSAParameters DecodeRsaPkcs8PrivateKey(ReadOnlySpan<byte> pkcs8)
     {
-        return ParseRsaPkcs8PrivateKeyCore(pkcs8, extractParameters: true, out _);
+        return ParseRsaPkcs8PrivateKeyCore(pkcs8, extractParameters: true, out _, out _);
     }
 
     /// <summary>
@@ -662,8 +680,10 @@ internal static class Asn1KeyCodec
     private static RSAParameters ParseRsaSubjectPublicKeyInfoCore(
         ReadOnlySpan<byte> spki,
         bool extractParameters,
-        out int modulusBitLength)
+        out int modulusBitLength,
+        out ReadOnlySpan<byte> modulus)
     {
+        modulus = default;
         if (spki.IsEmpty)
         {
             throw new KeyFormatException(
@@ -751,6 +771,7 @@ internal static class Asn1KeyCodec
             }
 
             modulusBitLength = ValidateRsaModulusBitLength(modulusSpan);
+            modulus = modulusSpan;
 
             if (!extractParameters)
             {
@@ -775,8 +796,10 @@ internal static class Asn1KeyCodec
     private static RSAParameters ParseRsaPkcs8PrivateKeyCore(
         ReadOnlySpan<byte> pkcs8,
         bool extractParameters,
-        out int modulusBitLength)
+        out int modulusBitLength,
+        out ReadOnlySpan<byte> modulus)
     {
+        modulus = default;
         if (pkcs8.IsEmpty)
         {
             throw new KeyFormatException(
@@ -890,6 +913,7 @@ internal static class Asn1KeyCodec
             }
 
             modulusBitLength = ValidateRsaModulusBitLength(modulusSpan);
+            modulus = modulusSpan;
 
             var modLen = modulusSpan.Length;
             var halfLen = (modLen + 1) / 2;
